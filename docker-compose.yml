@@ -1,0 +1,139 @@
+# docker-compose.yml
+# 第一阶段任务 1.2.1：Milvus(2.4 standalone) + PostgreSQL + Redis + Ollama
+# 启动：docker-compose up -d
+# 关停：docker-compose down
+# 完全清空（含数据）：docker-compose down -v
+#
+# Milvus standalone 由 etcd + minio + milvus-standalone 三件套组成，缺一不可。
+# Ollama：Windows Docker Desktop 下 GPU passthrough 配置复杂，本配置仅 CPU。
+#         若需 GPU，建议本机直接安装 Ollama 并注释掉本服务，调整 OLLAMA_BASE_URL。
+
+services:
+  # ── Milvus standalone 依赖：etcd + minio ─────────────────
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.5
+    container_name: agent-memory-etcd
+    environment:
+      - ETCD_AUTO_COMPACTION_MODE=revision
+      - ETCD_AUTO_COMPACTION_RETENTION=1000
+      - ETCD_QUOTA_BACKEND_BYTES=4294967296
+      - ETCD_SNAPSHOT_COUNT=50000
+    volumes:
+      - etcd_data:/etcd
+    command: >
+      etcd -advertise-client-urls=http://etcd:2379
+           -listen-client-urls=http://0.0.0.0:2379
+           --data-dir /etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    networks:
+      - agent-memory-net
+
+  minio:
+    image: minio/minio:RELEASE.2023-03-20T20-16-18Z
+    container_name: agent-memory-minio
+    environment:
+      MINIO_ACCESS_KEY: minioadmin
+      MINIO_SECRET_KEY: minioadmin
+    volumes:
+      - minio_data:/minio_data
+    command: minio server /minio_data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+    networks:
+      - agent-memory-net
+
+  milvus:
+    image: milvusdb/milvus:v2.4.0
+    container_name: agent-memory-milvus
+    command: ["milvus", "run", "standalone"]
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+    volumes:
+      - milvus_data:/var/lib/milvus
+    ports:
+      - "19530:19530"
+      - "9091:9091"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      start_period: 90s
+      timeout: 20s
+      retries: 3
+    depends_on:
+      - etcd
+      - minio
+    networks:
+      - agent-memory-net
+
+  # ── PostgreSQL 16 ────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: agent-memory-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: agent_memory
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d agent_memory"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - agent-memory-net
+
+  # ── Redis 7（开启 AOF 持久化）──────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: agent-memory-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - agent-memory-net
+
+  # ── Ollama（CPU only）─────────────────────────────────────
+  ollama:
+    image: ollama/ollama:latest
+    container_name: agent-memory-ollama
+    volumes:
+      - ollama_data:/root/.ollama
+    ports:
+      - "11434:11434"
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    networks:
+      - agent-memory-net
+
+volumes:
+  etcd_data:
+  minio_data:
+  milvus_data:
+  postgres_data:
+  redis_data:
+  ollama_data:
+
+networks:
+  agent-memory-net:
+    driver: bridge
