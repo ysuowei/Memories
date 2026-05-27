@@ -12,6 +12,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **仓库内容**：仅存在 `docs/` 目录，包含两份中文设计文档；**根目录没有** `requirements.txt`、`docker-compose.yml`、`app/`、`tests/` 等所有在文档中被提及的产物。
 - **后续实例注意**：本文件中提到的目录结构、依赖、命令、API 等，**绝大多数是"将要建立"的规划**，不是"已经存在"的事实。在动手编码前，务必先用 `Glob` / `Read` 确认文件是否真实存在，避免基于幻觉操作。
 - **设计文档自带免责声明**："文档部分内容可能由 AI 生成"——遇到与现实不符或明显错误的地方（见第九节），以工程合理性为准，不要照搬。
+- **结构与文档不一致提醒**：本仓库的代码结构已采用**纵切业务域**模块化布局（详见第五节），与 `docs/` 任务清单里给出的扁平分层路径（如 `app/services/memory_service.py`）**不同**。遇到任务清单中的路径，按以下映射理解：
+  - `app/services/<x>_service.py` → `app/modules/<x>/service.py`
+  - `app/api/<x>.py` → `app/modules/<x>/router.py`
+  - `app/models/schemas.py` → 拆到各模块的 `app/modules/<x>/schemas.py`
+  - `app/core/*` → `app/shared/*`
 
 ---
 
@@ -55,27 +60,109 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ---
 
-## 五、规划中的目录结构
+## 五、规划中的目录结构（纵切业务域 / 模块化）
+
+本项目采用 **Vertical Slice / DDD-lite** 风格：一个业务域 = `app/modules/` 下的一个自包含子目录，跨域协作通过 `app/shared/` 或显式 import 业务域 `service` 完成。
 
 ```
-agent-memory-system/
+agents/                           # 仓库根（= 项目根）
+├── CLAUDE.md
+├── .gitignore
+├── docker-compose.yml            # 占位，待任务 1.2.1 填充
+├── requirements.txt              # 占位，待任务 1.1.2 填充
+├── docs/                         # 设计文档（仅此目录已有内容）
+├── config/                       # 配置文件目录（.gitkeep 占位）
+├── docker/                       # Dockerfile / 初始化脚本（.gitkeep 占位）
 ├── app/
-│   ├── api/         # FastAPI 路由（chat, sessions, memories, auth, admin, export）
-│   ├── core/        # database, embeddings, reranker, llm, prompts, logger, exceptions
-│   ├── models/      # schemas.py：Pydantic 模型
-│   ├── services/    # memory_service, retrieval_service, agent_service, cache_service
-│   ├── tasks/       # 定时任务（归档、提炼）
-│   └── utils/
-├── config/
-├── docker/
-├── docs/            # 当前仅此目录有内容
-├── tests/
-│   └── integration/
-├── requirements.txt
-└── docker-compose.yml
+│   ├── __init__.py
+│   ├── main.py                   # FastAPI 入口，集中注册所有模块 router；含 /health
+│   ├── shared/                   # 共享基础设施（被多个模块使用）
+│   │   ├── __init__.py
+│   │   ├── config.py             # 应用配置（pydantic-settings）
+│   │   ├── database.py           # PostgreSQL + Milvus + Redis 连接池
+│   │   ├── embeddings.py         # BGE-m3 封装
+│   │   ├── reranker.py           # BGE-reranker-v2-m3 封装
+│   │   ├── llm.py                # Ollama / LLM 客户端
+│   │   ├── prompts.py            # Prompt 模板与 token 计数
+│   │   ├── logger.py             # 日志
+│   │   └── exceptions.py         # 全局异常处理
+│   ├── modules/                  # 业务域纵切目录
+│   │   ├── __init__.py
+│   │   ├── memory/               # 记忆域：CRUD、双写、重要性评分、归档、提炼
+│   │   │   ├── __init__.py
+│   │   │   ├── router.py
+│   │   │   ├── service.py
+│   │   │   ├── schemas.py
+│   │   │   ├── models.py
+│   │   │   └── repository.py     # 可选，封装 PG/Milvus 双写
+│   │   ├── retrieval/            # 检索域：多阶段流水线（无独立 HTTP 路由）
+│   │   │   ├── __init__.py
+│   │   │   ├── service.py
+│   │   │   ├── pipeline.py       # 粗召回 → 精排 → 过滤
+│   │   │   └── filters.py        # 相似度阈值、时间、冗余、冲突、上下文规则
+│   │   ├── chat/                 # 对话域：RAG 编排
+│   │   │   ├── __init__.py
+│   │   │   ├── router.py         # /chat
+│   │   │   ├── service.py
+│   │   │   ├── schemas.py
+│   │   │   └── chain.py          # LangChain Runnable 链
+│   │   ├── session/              # 会话管理
+│   │   │   ├── __init__.py
+│   │   │   ├── router.py
+│   │   │   ├── service.py
+│   │   │   ├── schemas.py
+│   │   │   └── models.py
+│   │   ├── auth/                 # 用户与权限
+│   │   │   ├── __init__.py
+│   │   │   ├── router.py
+│   │   │   ├── service.py
+│   │   │   ├── schemas.py
+│   │   │   ├── models.py
+│   │   │   ├── deps.py           # FastAPI 依赖（get_current_user 等）
+│   │   │   └── security.py       # JWT / 密码哈希
+│   │   ├── admin/                # 管理后台与统计
+│   │   │   ├── __init__.py
+│   │   │   ├── router.py
+│   │   │   ├── service.py
+│   │   │   └── schemas.py
+│   │   └── export/               # 记忆导出
+│   │       ├── __init__.py
+│   │       ├── router.py
+│   │       └── service.py
+│   ├── tasks/                    # 定时 / 后台任务（归档、提炼、批量索引）
+│   │   ├── __init__.py
+│   │   ├── memory_archive.py
+│   │   └── memory_refine.py
+│   └── utils/                    # 通用小工具
+│       └── __init__.py
+└── tests/                        # 镜像 modules 结构
+    ├── __init__.py
+    ├── unit/
+    │   ├── __init__.py
+    │   └── modules/
+    │       ├── __init__.py
+    │       ├── memory/__init__.py
+    │       ├── retrieval/__init__.py
+    │       ├── chat/__init__.py
+    │       ├── session/__init__.py
+    │       ├── auth/__init__.py
+    │       ├── admin/__init__.py
+    │       └── export/__init__.py
+    └── integration/
+        └── __init__.py
 ```
 
-`app/main.py` 为 FastAPI 入口，包含健康检查 `/health`。
+### 模块约定（写代码前必读）
+
+1. **自包含原则**：每个 `app/modules/<domain>/` 内部尽量自给自足，外部依赖只通过两个来源——
+   - `app/shared/`（数据库、模型、LLM、Prompt、日志等基础设施）
+   - 其他模块的 `service.py`（**禁止**反向 import 其他模块的 `router.py` / `schemas.py` / `repository.py`）
+2. **路由集中注册**：所有 HTTP 路由在 `app/main.py` 用 `app.include_router(<module>.router, prefix=..., tags=[...])` 显式注册，模块内部不自我注册。
+3. **检索域无路由**：`retrieval/` 是纯业务能力（多阶段流水线），只对外暴露 `service.py`；不出 HTTP 接口。
+4. **数据隔离强约束**：所有 `service` 接口必须接收并透传 `user_id`（必要时再加 `session_id`），是多租户隔离的硬性边界。
+5. **测试目录镜像模块**：`tests/unit/modules/<domain>/` 与 `app/modules/<domain>/` 一一对应；跨模块联动测试放 `tests/integration/`。
+6. **占位文件规则**：Python 包目录用 `__init__.py`；非 Python 目录（`config/`、`docker/`）用 `.gitkeep`。两者不混用。
+7. **当前进度**：以上目录结构**已全部就位**（空 `__init__.py`），但 `router.py` / `service.py` / `schemas.py` 等业务文件**尚未创建**，将在任务清单第二阶段开始填充。
 
 ---
 
