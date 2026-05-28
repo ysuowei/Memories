@@ -118,8 +118,8 @@ services:
   # requirements.txt 改动时重新 build：docker-compose build app
   app:
     build:
-      context: .
-      dockerfile: docker/Dockerfile.app
+      context: ./app
+      dockerfile: Dockerfile
     container_name: agent-memory-app
     environment:
       ENV: development
