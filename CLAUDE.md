@@ -8,11 +8,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 一、项目现状（重要：先读这里再动手）
 
-- **当前阶段**：**设计 / 规划阶段，尚无任何源代码**。
-- **仓库内容**：仅存在 `docs/` 目录，包含两份中文设计文档；**根目录没有** `requirements.txt`、`docker-compose.yml`、`app/`、`tests/` 等所有在文档中被提及的产物。
-- **后续实例注意**：本文件中提到的目录结构、依赖、命令、API 等，**绝大多数是"将要建立"的规划**，不是"已经存在"的事实。在动手编码前，务必先用 `Glob` / `Read` 确认文件是否真实存在，避免基于幻觉操作。
+- **当前阶段**：**第二阶段已完成**（核心功能开发，含 2.1 / 2.2 / 2.3）；**第三阶段尚未开始**（分层记忆、归档、提炼、记忆管理 API、JWT 认证、数据隔离）。
+- **仓库内容**：`docs/` 设计文档 + 完整代码骨架（`app/modules/{memory,session,retrieval,chat}` 已实现）+ Docker 三件套（Milvus / PostgreSQL / Redis + app 服务）+ 远程嵌入 / 重排 / LLM 接入（OpenAI 兼容协议）。`tests/` 目录结构已就位但**单测尚未编写**（4.2.1 任务）。
+- **后续实例注意**：本文件 §五（目录结构）/ §七（数据模型）/ §十（常用命令）/ §十一（路线图）已与现实对齐；§六（架构）中部分组件（如知识图谱）仍属第四阶段规划。动手前仍建议用 `Glob` / `Read` 二次确认文件状态，避免基于过期记忆操作。
 - **设计文档自带免责声明**："文档部分内容可能由 AI 生成"——遇到与现实不符或明显错误的地方（见第九节），以工程合理性为准，不要照搬。
-- **结构与文档不一致提醒**：本仓库的代码结构已采用**纵切业务域**模块化布局（详见第五节），与 `docs/` 任务清单里给出的扁平分层路径（如 `app/services/memory_service.py`）**不同**。遇到任务清单中的路径，按以下映射理解：
+- **结构与文档不一致提醒**：本仓库的代码结构采用**纵切业务域**模块化布局（详见第五节），与 `docs/` 任务清单里给出的扁平分层路径（如 `app/services/memory_service.py`）**不同**。遇到任务清单中的路径，按以下映射理解：
   - `app/services/<x>_service.py` → `app/modules/<x>/service.py`
   - `app/api/<x>.py` → `app/modules/<x>/router.py`
   - `app/models/schemas.py` → 拆到各模块的 `app/modules/<x>/schemas.py`
@@ -42,25 +42,27 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ---
 
-## 四、规划中的技术栈
+## 四、技术栈（已落地 / 规划中）
 
-| 维度 | 选型 |
-|---|---|
-| 语言运行时 | Python 3.11+ |
-| Web 框架 | FastAPI 0.110+ / Uvicorn |
-| Agent 框架 | LangChain v0.2 |
-| 向量数据库 | Milvus 2.4（standalone，向量维度 1024，索引 IVF_FLAT） |
-| 关系数据库 | PostgreSQL 16 |
-| 缓存 | Redis 7 |
-| 嵌入模型 | `BAAI/bge-m3` |
-| 重排序模型 | `BAAI/bge-reranker-v2-m3` |
-| LLM | 待任务 2.3 决策（候选：OpenAI / DashScope / Claude / ChatGLM / Kimi 等） |
-| 认证 | JWT |
-| 监控 | Prometheus + Grafana（第四阶段引入） |
+| 维度 | 选型 | 状态 |
+|---|---|---|
+| 语言运行时 | Python 3.11+ | ✅ |
+| Web 框架 | FastAPI 0.110+ / Uvicorn | ✅ |
+| Agent 框架 | LangChain v0.2 | ⚠️ 已装未用（chat/chain.py 用纯函数管道，避免 httpx 双连接池冲突）|
+| 向量数据库 | Milvus 2.4（standalone，向量维度 1024，索引 IVF_FLAT，COSINE）| ✅ |
+| 关系数据库 | PostgreSQL 16 | ✅ |
+| 缓存 | Redis 7 | ⚠️ 容器已起，业务尚未使用（3.1.1 短期记忆缓存任务）|
+| 嵌入模型 | `BAAI/bge-m3`（远程 API 调用） | ✅ |
+| 重排序模型 | `BAAI/bge-reranker-v2-m3`（远程 API 调用） | ✅ |
+| LLM | SiliconFlow / `Qwen/Qwen2.5-7B-Instruct`（OpenAI 兼容协议，远程） | ✅ |
+| 认证 | JWT | ⏳ 第三阶段（3.3.1）|
+| 监控 | Prometheus + Grafana | ⏳ 第四阶段（4.3.3）|
+
+**远程 API 决策（任务 2.2 / 2.3）**：嵌入 / 重排 / LLM 统一通过 OpenAI 兼容协议远程调用，所有 base_url / model / api_key / 流式开关 / 超时 / max_tokens / temperature 走 `.env`，本机不加载 transformers / torch / sentence-transformers。`LLM_API_KEY` 留空时自动 fallback 到 `EMBEDDING_API_KEY`。
 
 ---
 
-## 五、规划中的目录结构（纵切业务域 / 模块化）
+## 五、当前目录结构（纵切业务域 / 模块化）
 
 本项目采用 **Vertical Slice / DDD-lite** 风格：一个业务域 = `app/modules/` 下的一个自包含子目录，跨域协作通过 `app/shared/` 或显式 import 业务域 `service` 完成。
 
@@ -68,74 +70,68 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 agents/                           # 仓库根（= 项目根）
 ├── CLAUDE.md
 ├── .gitignore
-├── docker-compose.yml            # 占位，待任务 1.2.1 填充
-├── requirements.txt              # 占位，待任务 1.1.2 填充
-├── docs/                         # 设计文档（仅此目录已有内容）
-├── config/                       # 配置文件目录（.gitkeep 占位）
-├── docker/                       # Dockerfile / 初始化脚本（.gitkeep 占位）
+├── .env / .env.example           # ✅
+├── docker-compose.yml            # ✅
+├── requirements.txt              # ✅（已移除 torch / transformers / sentence-transformers）
+├── docs/                         # ✅ 设计文档
+├── config/                       # .gitkeep 占位
+├── docker/                       # ✅ Dockerfile.app
+├── migrations/                   # ✅ 0001_init.sql（users / sessions / memories）
+├── scripts/                      # ✅ smoke_2_1.py / smoke_2_2.py / smoke_2_3.py / verify_services.sh
 ├── app/
 │   ├── __init__.py
-│   ├── main.py                   # FastAPI 入口，集中注册所有模块 router；含 /health
-│   ├── shared/                   # 共享基础设施（被多个模块使用）
+│   ├── main.py                   # ✅ FastAPI 入口，已注册 /health、/sessions、/chat
+│   ├── shared/                   # 共享基础设施
 │   │   ├── __init__.py
-│   │   ├── config.py             # 应用配置（pydantic-settings）
-│   │   ├── database.py           # PostgreSQL + Milvus + Redis 连接池
-│   │   ├── embeddings.py         # BGE-m3 封装
-│   │   ├── reranker.py           # BGE-reranker-v2-m3 封装
-│   │   ├── llm.py                # LLM 客户端（提供方待 2.3 决策）
-│   │   ├── prompts.py            # Prompt 模板与 token 计数
-│   │   ├── logger.py             # 日志
-│   │   └── exceptions.py         # 全局异常处理
+│   │   ├── config.py             # ✅ 应用配置（python-dotenv，集中暴露常量）
+│   │   ├── db.py                 # ✅ SQLAlchemy Core 引擎
+│   │   ├── database.py           # ✅ Redis 客户端
+│   │   ├── migrations.py         # ✅ 启动期幂等迁移
+│   │   ├── milvus.py             # ✅ 集合定义 + 连接管理
+│   │   ├── http_client.py        # ✅ httpx 单例连接池
+│   │   ├── exceptions.py         # ✅ RemoteServiceError / ConfigError
+│   │   ├── embeddings.py         # ✅ 远程嵌入 API
+│   │   ├── reranker.py           # ✅ 远程重排 API
+│   │   ├── llm.py                # ✅ OpenAI 兼容 Chat Completions（同步 + 流式）
+│   │   └── prompts.py            # ✅ SYSTEM_PROMPT + format_docs + build_messages
 │   ├── modules/                  # 业务域纵切目录
 │   │   ├── __init__.py
-│   │   ├── memory/               # 记忆域：CRUD、双写、重要性评分、归档、提炼
+│   │   ├── memory/               # 记忆域：CRUD、双写、重要性评分
 │   │   │   ├── __init__.py
-│   │   │   ├── router.py
-│   │   │   ├── service.py
-│   │   │   ├── schemas.py
-│   │   │   ├── models.py
-│   │   │   └── repository.py     # 可选，封装 PG/Milvus 双写
+│   │   │   ├── models.py         # ✅
+│   │   │   ├── schemas.py        # ✅
+│   │   │   ├── repository.py     # ✅ PG/Milvus 双写 + search_vectors + get_many
+│   │   │   └── service.py        # ✅ save_memory + score_importance + decayed_importance
 │   │   ├── retrieval/            # 检索域：多阶段流水线（无独立 HTTP 路由）
 │   │   │   ├── __init__.py
-│   │   │   ├── service.py
-│   │   │   ├── pipeline.py       # 粗召回 → 精排 → 过滤
-│   │   │   └── filters.py        # 相似度阈值、时间、冗余、冲突、上下文规则
+│   │   │   ├── schemas.py        # ✅
+│   │   │   ├── filters.py        # ✅ 相似度阈值 + exclude_ids
+│   │   │   ├── pipeline.py       # ✅ 粗召回 → 精排 → 过滤 → 排序截断
+│   │   │   └── service.py        # ✅ 对外唯一入口 retrieve_memories
 │   │   ├── chat/                 # 对话域：RAG 编排
 │   │   │   ├── __init__.py
-│   │   │   ├── router.py         # /chat
-│   │   │   ├── service.py
-│   │   │   ├── schemas.py
-│   │   │   └── chain.py          # LangChain Runnable 链
+│   │   │   ├── schemas.py        # ✅
+│   │   │   ├── chain.py          # ✅ 四步纯函数管道（retrieve/build/generate/writeback）
+│   │   │   ├── service.py        # ✅ chat_sync + chat_stream（SSE）
+│   │   │   └── router.py         # ✅ POST /chat
 │   │   ├── session/              # 会话管理
 │   │   │   ├── __init__.py
-│   │   │   ├── router.py
-│   │   │   ├── service.py
-│   │   │   ├── schemas.py
-│   │   │   └── models.py
-│   │   ├── auth/                 # 用户与权限
-│   │   │   ├── __init__.py
-│   │   │   ├── router.py
-│   │   │   ├── service.py
-│   │   │   ├── schemas.py
-│   │   │   ├── models.py
-│   │   │   ├── deps.py           # FastAPI 依赖（get_current_user 等）
-│   │   │   └── security.py       # JWT / 密码哈希
-│   │   ├── admin/                # 管理后台与统计
-│   │   │   ├── __init__.py
-│   │   │   ├── router.py
-│   │   │   ├── service.py
-│   │   │   └── schemas.py
-│   │   └── export/               # 记忆导出
-│   │       ├── __init__.py
-│   │       ├── router.py
-│   │       └── service.py
-│   ├── tasks/                    # 定时 / 后台任务（归档、提炼、批量索引）
-│   │   ├── __init__.py
-│   │   ├── memory_archive.py
-│   │   └── memory_refine.py
+│   │   │   ├── models.py         # ✅
+│   │   │   ├── schemas.py        # ✅
+│   │   │   ├── repository.py     # ✅
+│   │   │   ├── service.py        # ✅
+│   │   │   └── router.py         # ✅ /sessions
+│   │   ├── auth/                 # ⏳ 第三阶段（3.3.1 JWT 认证）
+│   │   │   └── __init__.py
+│   │   ├── admin/                # ⏳ 第三阶段（3.3.3 管理员接口）
+│   │   │   └── __init__.py
+│   │   └── export/               # ⏳ 第三阶段（3.2.3 记忆导出）
+│   │       └── __init__.py
+│   ├── tasks/                    # ⏳ 第三阶段（3.1.2 归档 / 3.1.3 提炼）
+│   │   └── __init__.py
 │   └── utils/                    # 通用小工具
 │       └── __init__.py
-└── tests/                        # 镜像 modules 结构
+└── tests/                        # ⏳ 4.2.1 单测尚未编写，目录结构已就位
     ├── __init__.py
     ├── unit/
     │   ├── __init__.py
@@ -162,7 +158,17 @@ agents/                           # 仓库根（= 项目根）
 4. **数据隔离强约束**：所有 `service` 接口必须接收并透传 `user_id`（必要时再加 `session_id`），是多租户隔离的硬性边界。
 5. **测试目录镜像模块**：`tests/unit/modules/<domain>/` 与 `app/modules/<domain>/` 一一对应；跨模块联动测试放 `tests/integration/`。
 6. **占位文件规则**：Python 包目录用 `__init__.py`；非 Python 目录（`config/`、`docker/`）用 `.gitkeep`。两者不混用。
-7. **当前进度**：以上目录结构**已全部就位**（空 `__init__.py`），但 `router.py` / `service.py` / `schemas.py` 等业务文件**尚未创建**，将在任务清单第二阶段开始填充。
+
+### 当前进度（第二阶段完成态）
+
+- **已实现接口**：`GET /health`、`POST /sessions`、`GET /sessions`、`GET /sessions/{id}`、`POST /chat`（流式 + 非流式）
+- **已实现脚本**：
+  - `scripts/smoke_2_1.py` — 验证 PG 双写 + Milvus 集合创建 + 会话查询
+  - `scripts/smoke_2_2.py` — 验证粗召回 + 精排 + 过滤的完整检索链路
+  - `scripts/smoke_2_3.py` — 验证 /chat 端到端（多轮非流式 + 一轮流式 SSE）
+  - `scripts/verify_services.sh` — 验证 docker-compose 服务可达
+- **已实现迁移**：`migrations/0001_init.sql`（users / sessions / memories + 索引）
+- **待填充**：`auth/` / `admin/` / `export/` / `tasks/` 仅有 `__init__.py`；单测目录已建好但尚无用例
 
 ---
 
@@ -268,34 +274,45 @@ agents/                           # 仓库根（= 项目根）
 
 遇到与文档不一致的现实约束，**以工程合理性为准**，不要为了"符合文档"而引入 bug。
 
+> 上述瑕疵在 §五 / §七 / 各模块实现中已规避（详见 [app/modules/memory/repository.py](app/modules/memory/repository.py) / [app/modules/retrieval/filters.py](app/modules/retrieval/filters.py) 等）；新增实现请继续遵循本节的修正规则。
+
 ---
 
-## 十、规划中的常用命令
+## 十、常用命令
 
-> ⚠️ 以下命令**全部为规划中**。当前仓库**没有** `docker-compose.yml`、`requirements.txt`、`app/main.py`，执行会直接失败。
-> 它们对应任务清单第一阶段（第 1 周）的产物，仅作为"实施完成后这样用"的参考。
+> 第一、二阶段已落地，下列命令均可直接执行。`pytest` 因测试用例（4.2.1 任务）尚未编写，暂仅命令可用、用例未填。
+
+### 必填配置（首次启动前）
+
+在 [.env](.env) 中至少填入 `EMBEDDING_API_KEY`（默认提供方为 SiliconFlow）；`LLM_API_KEY` 留空时自动 fallback 到 `EMBEDDING_API_KEY`，无需重复配置；`RERANKER_API_KEY` 若与嵌入同源亦可同值填写。
 
 ```bash
-# —— 规划中：尚未生效（等待第一阶段任务 1.1 / 1.2 完成）——
-
-# 安装依赖
+# 安装依赖（已移除本地模型相关依赖，安装速度较快）
 pip install -r requirements.txt
 
-# 启动基础服务（Milvus / PostgreSQL / Redis）
+# 启动基础服务（Milvus standalone / PostgreSQL / Redis + 应用容器）
 docker-compose up -d
 
-# 启动 API 服务（开发模式）
+# 启动 API 服务（开发模式，宿主机本地运行）
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 
 # 健康检查
 curl http://localhost:8000/health
 
-# 运行测试
-pytest                          # 全部
-pytest tests/integration/       # 仅集成测试
-pytest tests/path/to_test.py::test_name   # 单个用例
+# 阶段性 smoke 验证（已落地脚本）
+python scripts/smoke_2_1.py     # 2.1 存储层：PG/Milvus 双写 + 会话查询
+python scripts/smoke_2_2.py     # 2.2 检索层：粗召回 + 精排 + 过滤
+python scripts/smoke_2_3.py     # 2.3 端到端：/chat 多轮非流式 + 一轮流式 SSE
 
-# 性能测试（第四阶段引入）
+# 服务可达性快速验证
+bash scripts/verify_services.sh
+
+# 运行测试（命令可用，用例待 4.2.1 编写）
+pytest                                          # 全部
+pytest tests/integration/                       # 仅集成测试
+pytest tests/path/to_test.py::test_name         # 单个用例
+
+# 性能测试（第四阶段引入；当前 tests/perf/ 尚未创建）
 locust -f tests/perf/locustfile.py
 ```
 
@@ -310,15 +327,20 @@ locust -f tests/perf/locustfile.py
 
 ## 十一、实施路线图（用于定位"现在应该做什么"）
 
-| 阶段 | 周次 | 目标 | 核心交付 |
-|---|---|---|---|
-| 一 | 第 1 周 | 环境搭建 | 目录结构、`requirements.txt`、`docker-compose.yml`、FastAPI 骨架、`/health` |
-| 二 | 第 2–3 周 | 核心功能 | 记忆双写、多阶段检索、RAG 链、`/chat` 接口 |
-| 三 | 第 4–5 周 | 进阶功能 | 分层记忆、归档、提炼、记忆管理 API、JWT 认证、数据隔离 |
-| 四 | 第 6–7 周 | 性能优化与测试 | 向量量化、缓存、批量、动态上下文、单测/集成/性能/准确率测试 |
-| 五 | 第 8 周 | 部署与上线 | `docker-compose.prod.yml`、Nginx、HTTPS、备份、监控告警、文档 |
+| 阶段 | 周次 | 目标 | 核心交付 | 状态 |
+|---|---|---|---|---|
+| 一 | 第 1 周 | 环境搭建 | 目录结构、`requirements.txt`、`docker-compose.yml`、FastAPI 骨架、`/health` | ✅ 已完成 |
+| 二 | 第 2–3 周 | 核心功能 | 记忆双写、多阶段检索、RAG 链、`/chat` 接口 | ✅ 已完成 |
+| 三 | 第 4–5 周 | 进阶功能 | 分层记忆、归档、提炼、记忆管理 API、JWT 认证、数据隔离 | ⏳ 未开始 |
+| 四 | 第 6–7 周 | 性能优化与测试 | 向量量化、缓存、批量、动态上下文、单测/集成/性能/准确率测试 | ⏳ 未开始 |
+| 五 | 第 8 周 | 部署与上线 | `docker-compose.prod.yml`、Nginx、HTTPS、备份、监控告警、文档 | ⏳ 未开始 |
 
-**当前位置**：第一阶段之前，仓库尚未初始化。后续 Claude 实例若被要求"开始写代码"，第一件事应该是与用户确认是否从任务 1.1.1（创建项目目录结构与 Git 仓库）开始。
+**当前位置**：第二阶段已全部完成（12 / 12 子任务，含 2.1 / 2.2 / 2.3），第三阶段尚未启动。后续 Claude 实例若被要求"开始下一步开发"，第一件事应该是与用户确认是否从任务 3.1.1（Redis 短期记忆缓存）开始，并核对以下关键决策是否仍然有效：
+
+- **D1（LLM 提供方）**：当前为 SiliconFlow + `Qwen/Qwen2.5-7B-Instruct`（OpenAI 兼容协议）
+- **D2（嵌入 / 重排）**：远程 API（SiliconFlow 默认），本机不加载本地模型
+- **D3（密钥共用）**：`LLM_API_KEY` 留空时 fallback 到 `EMBEDDING_API_KEY`
+- **D4（流式开关）**：默认 `LLM_STREAM_ENABLED=true`，`/chat` 返回 SSE
 
 ---
 
