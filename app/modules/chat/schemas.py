@@ -1,6 +1,7 @@
 """对话模块的请求 / 响应模型。
 
-任务 1.3.3 中文档定义的 ChatRequest / ChatResponse。
+任务 1.3.3：基础 ChatRequest / ChatResponse
+任务 2.3.4：扩展 stream（请求） / memory_id / turn_id（响应）字段
 """
 from __future__ import annotations
 
@@ -13,9 +14,13 @@ class ChatRequest(BaseModel):
     user_id: UUID
     session_id: UUID | None = None
     message: str = Field(..., min_length=1)
+    # None 表示走 .env LLM_STREAM_ENABLED 默认；显式 True/False 时由请求体覆盖
+    stream: bool | None = None
 
 
 class ChatResponse(BaseModel):
     session_id: UUID
     reply: str
     retrieved_memory_ids: list[UUID] = Field(default_factory=list)
+    memory_id: UUID
+    turn_id: int

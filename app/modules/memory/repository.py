@@ -18,6 +18,9 @@ from app.modules.memory.models import memories
 
 logger = logging.getLogger(__name__)
 
+_VECTOR_SEARCH_PARAMS = {"metric_type": "COSINE", "params": {"nprobe": 16}}
+_VECTOR_OUTPUT_FIELDS = ["id", "user_id", "session_id", "importance_score"]
+
 
 def next_turn_id(session_id: UUID) -> int:
     engine = db.get_engine()
@@ -103,3 +106,58 @@ def list_by_session(session_id: UUID) -> list[dict[str, Any]]:
             .order_by(memories.c.turn_id)
         ).all()
     return [dict(r._mapping) for r in rows]
+
+
+def get_many(memory_ids: list[UUID]) -> list[dict[str, Any]]:
+    """按 memory_ids 批量取记忆。返回顺序按入参 memory_ids 对齐，缺失项被丢弃。"""
+    if not memory_ids:
+        return []
+    engine = db.get_engine()
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(memories).where(memories.c.id.in_(memory_ids))
+        ).all()
+    by_id: dict[UUID, dict[str, Any]] = {r._mapping["id"]: dict(r._mapping) for r in rows}
+    return [by_id[mid] for mid in memory_ids if mid in by_id]
+
+
+def search_vectors(
+    *,
+    user_id: UUID,
+    session_id: UUID | None,
+    query_vector: list[float],
+    top_n: int,
+) -> list[tuple[UUID, float]]:
+    """Milvus 粗召回。返回 [(memory_id, distance)]，按 distance 升序。
+
+    expr 强制按 user_id 过滤；session_id 非空时再 AND，对应跨/同会话两种检索语义。
+    distance 是 COSINE distance（越小越相关），由调用方决定是否换算成相似度。
+    """
+    collection = get_collection()
+    expr_parts = [f'user_id == "{str(user_id)}"']
+    if session_id is not None:
+        expr_parts.append(f'session_id == "{str(session_id)}"')
+    expr = " and ".join(expr_parts)
+
+    try:
+        result = collection.search(
+            data=[query_vector],
+            anns_field="vector",
+            param=_VECTOR_SEARCH_PARAMS,
+            limit=top_n,
+            expr=expr,
+            output_fields=_VECTOR_OUTPUT_FIELDS,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("milvus search failed: %s", exc)
+        return []
+
+    hits = result[0] if result else []
+    pairs: list[tuple[UUID, float]] = []
+    for hit in hits:
+        try:
+            mid = UUID(hit.id)
+        except (ValueError, TypeError):
+            continue
+        pairs.append((mid, float(hit.distance)))
+    return pairs

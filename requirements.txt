@@ -1,11 +1,13 @@
 # requirements.txt
 # 来源：docs/AI Agent高相关记忆系统可直接执行开发任务清单.md · 任务 1.1.2
-# 当前阶段：第一阶段（环境搭建）
+# 当前阶段：第二阶段（核心功能开发）
 # 依赖填充策略：按任务清单分阶段补充；SQLAlchemy / pyjwt / apscheduler / pytest / locust
 #               / prometheus-client 等将在对应任务（2.1.x / 3.3.x / 4.x）追加。
 # 与任务清单字面差异：
 #   - uvicorn 追加 [standard] extras：补齐 websockets / httptools，避免后续回头加
 #   - 补 langchain-core / langchain-community：LangChain 0.2 拆包后必装，设计文档 §5 示例代码已 import
+#   - 任务 2.2 移除本地模型依赖（torch / transformers / sentence-transformers / langchain-huggingface），
+#     改用远程 API（httpx）
 
 # ── Web 框架 ──────────────────────────────────────────────────────────
 fastapi==0.110.0
@@ -21,7 +23,6 @@ langchain==0.2.0
 langchain-core==0.2.0
 langchain-community==0.2.0
 langchain-milvus==0.1.0
-langchain-huggingface==0.0.3
 
 # ── 向量数据库 / 关系数据库 / 缓存 ──────────────────────────────────
 pymilvus==2.4.0
@@ -29,7 +30,5 @@ psycopg2-binary==2.9.9
 sqlalchemy==2.0.30
 redis==5.0.3
 
-# ── 模型推理（嵌入 + 重排）──────────────────────────────────────────
-transformers==4.40.0
-sentence-transformers==2.7.0
-torch==2.2.1
+# ── 远程 API 客户端（嵌入 / 重排 / LLM）────────────────────────────
+httpx==0.27.0
