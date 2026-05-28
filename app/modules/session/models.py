@@ -6,6 +6,7 @@ users 表在本阶段被会话外键引用，且 smoke 脚本需要直接插入�
 from __future__ import annotations
 
 from sqlalchemy import (
+    Boolean,
     Column,
     DateTime,
     ForeignKey,
@@ -24,6 +25,9 @@ users = Table(
     Column("id", UUID(as_uuid=True), primary_key=True),
     Column("username", String(50), nullable=False, unique=True),
     Column("created_at", DateTime, nullable=False, server_default=func.now()),
+    Column("updated_at", DateTime, nullable=False, server_default=func.now()),
+    Column("password_hash", String(255), nullable=False),
+    Column("is_admin", Boolean, nullable=False, server_default="false"),
 )
 
 

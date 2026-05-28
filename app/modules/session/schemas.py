@@ -8,14 +8,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class SessionCreate(BaseModel):
-    user_id: UUID
+    user_id: UUID | None = None
     title: str | None = Field(default=None, max_length=100)
 
 
 class SessionResponse(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
-    id: UUID
+    session_id: UUID = Field(alias="id", serialization_alias="session_id")
     user_id: UUID
     title: str | None
     created_at: datetime
@@ -23,9 +23,9 @@ class SessionResponse(BaseModel):
 
 
 class SessionListItem(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 
-    id: UUID
+    session_id: UUID = Field(alias="id", serialization_alias="session_id")
     title: str | None
     updated_at: datetime
 

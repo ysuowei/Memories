@@ -278,7 +278,7 @@ def update_by_id(
     engine = db.get_engine()
 
     # 构造更新字段
-    values =
+    values = {}
     if importance_score is not None:
         values["importance_score"] = importance_score
     # is_pinned 当前数据库表中无此字段，暂时通过调整 importance_score 实现

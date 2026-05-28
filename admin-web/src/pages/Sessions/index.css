@@ -1,0 +1,12 @@
+.sessions-container {
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.session-item {
+  transition: background-color 0.3s;
+}
+
+.session-item:hover {
+  background-color: #f5f5f5;
+}

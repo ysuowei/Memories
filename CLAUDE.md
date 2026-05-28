@@ -8,8 +8,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 一、项目现状（重要：先读这里再动手）
 
-- **当前阶段**：**第三阶段已完成**（高级检索与管理，含 3.1 / 3.2 / 3.3 / 3.4，共 12 个子任务）；**第四阶段尚未开始**（可观测性与优化）。
-- **仓库内容**：`docs/` 设计文档 + 完整功能实现（`app/modules/{memory,session,retrieval,chat,auth,admin}` 已实现）+ Docker 三件套（Milvus / PostgreSQL / Redis + app 服务）+ 远程嵌入 / 重排 / LLM 接入（OpenAI 兼容协议）+ JWT 认证 + 记忆管理 API + 管理员接口。`tests/` 目录结构已就位但**单测尚未编写**（4.2.1 任务）。
+- **当前阶段**：**第 3.5 阶段已完成**（前端界面开发）；**第三阶段已完成**（高级检索与管理，含 3.1 / 3.2 / 3.3 / 3.4，共 12 个子任务）；**第四阶段尚未开始**（可观测性与优化）。
+- **仓库内容**：`docs/` 设计文档 + 完整功能实现（`app/modules/{memory,session,retrieval,chat,auth,admin}` 已实现）+ Docker 四件套（Milvus / PostgreSQL / Redis + app 服务 + **前端服务**）+ 远程嵌入 / 重排 / LLM 接入（OpenAI 兼容协议）+ JWT 认证 + 记忆管理 API + 管理员接口 + **React 前端界面**。`tests/` 目录结构已就位但**单测尚未编写**（4.2.1 任务）。
 - **重大变更（第三阶段）**：
   - ✅ JWT 认证已实现，所有受保护接口需要 `Authorization: Bearer <token>` Header
   - ✅ 用户数据隔离强化，`user_id` 从 JWT token 提取，不再接受请求参数传递
@@ -17,6 +17,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - ✅ 管理员接口已实现（用户管理 / 统计 / 归档 / 提炼）
   - ✅ Redis 短期记忆缓存已实现
   - ✅ 高级检索过滤已实现（时间衰减 / 去重 / 冲突解决）
+- **重大变更（第 3.5 阶段）**：
+  - ✅ React 前端界面已实现（登录 / 会话列表 / 对话窗口 + SSE 流式渲染）
+  - ✅ 前端独立 Nginx 容器部署，反向代理后端 API
+  - ✅ docker-compose.yml 新增 admin-web 服务，端口 3000
 - **后续实例注意**：本文件 §五（目录结构）/ §七（数据模型）/ §十（常用命令）/ §十一（路线图）已与现实对齐；§六（架构）中部分组件（如知识图谱）仍属第四阶段规划。动手前仍建议用 `Glob` / `Read` 二次确认文件状态，避免基于过期记忆操作。
 - **设计文档自带免责声明**："文档部分内容可能由 AI 生成"——遇到与现实不符或明显错误的地方（见第九节），以工程合理性为准，不要照搬。
 - **结构与文档不一致提醒**：本仓库的代码结构采用**纵切业务域**模块化布局（详见第五节），与 `docs/` 任务清单里给出的扁平分层路径（如 `app/services/memory_service.py`）**不同**。遇到任务清单中的路径，按以下映射理解：
@@ -63,6 +67,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 重排序模型 | `BAAI/bge-reranker-v2-m3`（远程 API 调用） | ✅ |
 | LLM | SiliconFlow / `Qwen/Qwen2.5-7B-Instruct`（OpenAI 兼容协议，远程） | ✅ |
 | 认证 | JWT（python-jose + passlib） | ✅ 第三阶段已完成（3.3.1）|
+| 前端框架 | React 18 + TypeScript + Vite | ✅ 第 3.5 阶段已完成 |
+| 前端 UI | Ant Design 5 | ✅ 第 3.5 阶段已完成 |
+| 前端状态管理 | Zustand | ✅ 第 3.5 阶段已完成 |
 | 监控 | Prometheus + Grafana | ⏳ 第四阶段（4.3.3）|
 
 **远程 API 决策（任务 2.2 / 2.3）**：嵌入 / 重排 / LLM 统一通过 OpenAI 兼容协议远程调用，所有 base_url / model / api_key / 流式开关 / 超时 / max_tokens / temperature 走 `.env`，本机不加载 transformers / torch / sentence-transformers。`LLM_API_KEY` 留空时自动 fallback 到 `EMBEDDING_API_KEY`。
@@ -85,6 +92,24 @@ agents/                           # 仓库根（= 项目根）
 ├── docker/                       # ✅ Dockerfile.app
 ├── migrations/                   # ✅ 0001_init.sql / 0002_add_auth_fields.sql / 0003_add_archived_field.sql
 ├── scripts/                      # ✅ smoke_*.py / verify_services.sh
+├── admin-web/                    # ✅ 前端项目（React + TypeScript + Vite）
+│   ├── Dockerfile                # ✅ 多阶段构建：npm build → nginx
+│   ├── nginx.conf                # ✅ 反向代理配置 + SPA fallback
+│   ├── package.json              # ✅
+│   ├── tsconfig.json             # ✅
+│   ├── vite.config.ts            # ✅ 开发代理配置
+│   ├── index.html                # ✅
+│   ├── public/                   # 静态资源
+│   └── src/
+│       ├── main.tsx              # ✅ React 入口
+│       ├── App.tsx               # ✅ 路由配置
+│       ├── api/                  # ✅ API 封装（client / auth / sessions / chat / memories）
+│       ├── stores/               # ✅ Zustand 状态管理（authStore / sessionStore）
+│       ├── components/           # ✅ 通用组件（Layout / ProtectedRoute / StreamMessage）
+│       ├── pages/                # ✅ 页面组件（Login / Sessions / Chat）
+│       ├── hooks/                # ✅ 自定义 Hooks（useSSE）
+│       ├── types/                # ✅ TypeScript 类型定义
+│       └── utils/                # ✅ 工具函数（storage / constants）
 ├── app/
 │   ├── __init__.py
 │   ├── main.py                   # ✅ FastAPI 入口，已注册 /health、/sessions、/chat、/memories、/auth、/admin
@@ -326,14 +351,22 @@ agents/                           # 仓库根（= 项目根）
 # 安装依赖（已移除本地模型相关依赖，安装速度较快）
 pip install -r app/requirements.txt
 
-# 启动基础服务（Milvus standalone / PostgreSQL / Redis + 应用容器）
-docker-compose up -d
+# 启动所有服务（Milvus / PostgreSQL / Redis + 后端 + 前端）
+docker-compose up -d --build
 
-# 启动 API 服务（开发模式，宿主机本地运行）
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+# 或分别启动（开发模式）
+# 1. 启动基础服务 + 后端
+docker-compose up -d postgres redis etcd minio milvus app
+
+# 2. 启动前端开发服务器（需要后端运行在 localhost:8000）
+cd admin-web
+npm install
+npm run dev
+# 访问 http://localhost:5173
 
 # 健康检查
-curl http://localhost:8000/health
+curl http://localhost:8000/health        # 后端
+curl http://localhost:3000               # 前端（生产模式）
 
 # 登录获取 token（默认管理员账号）
 curl -X POST http://localhost:8000/auth/login \
@@ -359,11 +392,18 @@ pytest tests/path/to_test.py::test_name         # 单个用例
 
 # 性能测试（第四阶段引入；当前 tests/perf/ 尚未创建）
 locust -f tests/perf/locustfile.py
+
+# 前端相关命令
+cd admin-web
+npm run build                # 生产构建
+npm run preview              # 预览构建产物
+npm run lint                 # 代码检查
 ```
 
 服务默认地址（来自任务清单 1.1.3）：
 
-- API：`http://localhost:8000`
+- **前端 UI**：`http://localhost:3000`（生产模式）或 `http://localhost:5173`（开发模式）
+- **后端 API**：`http://localhost:8000`
 - Milvus 控制台：`http://localhost:9091`
 - PostgreSQL：`localhost:5432`（库名 `agent_memory`）
 - Redis：`localhost:6379/0`
@@ -382,16 +422,18 @@ locust -f tests/perf/locustfile.py
 | 一 | 第 1 周 | 环境搭建 | 目录结构、`requirements.txt`、`docker-compose.yml`、FastAPI 骨架、`/health` | ✅ 已完成 |
 | 二 | 第 2–3 周 | 核心功能 | 记忆双写、多阶段检索、RAG 链、`/chat` 接口 | ✅ 已完成 |
 | 三 | 第 4–5 周 | 进阶功能 | 分层记忆、归档、提炼、记忆管理 API、JWT 认证、数据隔离 | ✅ 已完成 |
+| 3.5 | 插入阶段 | 前端界面 | React + TypeScript + Vite 前端、SSE 流式对话、Nginx 容器部署 | ✅ 已完成 |
 | 四 | 第 6–7 周 | 性能优化与测试 | 向量量化、缓存、批量、动态上下文、单测/集成/性能/准确率测试 | ⏳ 未开始 |
 | 五 | 第 8 周 | 部署与上线 | `docker-compose.prod.yml`、Nginx、HTTPS、备份、监控告警、文档 | ⏳ 未开始 |
 
-**当前位置**：第三阶段已全部完成（12 / 12 子任务，含 3.1 / 3.2 / 3.3 / 3.4），第四阶段尚未启动。后续 Claude 实例若被要求"开始下一步开发"，第一件事应该是与用户确认是否从任务 4.1.1（向量索引优化）开始，并核对以下关键决策是否仍然有效：
+**当前位置**：第 3.5 阶段已完成（前端界面开发），第三阶段已全部完成（12 / 12 子任务，含 3.1 / 3.2 / 3.3 / 3.4），第四阶段尚未启动。后续 Claude 实例若被要求"开始下一步开发"，第一件事应该是与用户确认是否从任务 4.1.1（向量索引优化）开始，并核对以下关键决策是否仍然有效：
 
 - **D1（LLM 提供方）**：当前为 SiliconFlow + `Qwen/Qwen2.5-7B-Instruct`（OpenAI 兼容协议）
 - **D2（嵌入 / 重排）**：远程 API（SiliconFlow 默认），本机不加载本地模型
 - **D3（密钥共用）**：`LLM_API_KEY` 留空时 fallback 到 `EMBEDDING_API_KEY`
 - **D4（流式开关）**：默认 `LLM_STREAM_ENABLED=true`，`/chat` 返回 SSE
 - **D5（认证方式）**：JWT 认证，30 天有效期，默认管理员 admin/admin123
+- **D6（前端技术栈）**：React 18 + TypeScript + Vite + Ant Design 5 + Zustand，独立 Nginx 容器部署
 
 ---
 

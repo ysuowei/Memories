@@ -204,3 +204,101 @@ services:
           memory: 4G
         reservations:
           memory: 2G
+
+  # ==================== FastAPI 应用服务 ====================
+  app:
+    build:
+      context: .
+      dockerfile: app/Dockerfile
+    container_name: agents-app
+    restart: unless-stopped
+    networks:
+      - agent-network
+    labels:
+      - "com.agent.service.name=FastAPI Application"
+      - "com.agent.service.description=AI Agent 记忆系统后端服务"
+      - "com.agent.service.type=application"
+      - "com.agent.service.version=0.1.0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      milvus:
+        condition: service_healthy
+    environment:
+      # 容器网络下的连接 URL（覆盖 .env 中宿主机用的 localhost）
+      POSTGRES_URL: postgresql://postgres:postgres@postgres:5432/agent_memory
+      REDIS_URL: redis://redis:6379/0
+      MILVUS_URI: http://milvus:19530
+      # 数据库配置
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: agent_memory
+      # Redis 配置
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_DB: 0
+      # Milvus 配置
+      MILVUS_HOST: milvus
+      MILVUS_PORT: 19530
+      # 时区
+      TZ: Asia/Shanghai
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./app:/app/app:ro
+      - ./migrations:/app/migrations:ro
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+        reservations:
+          memory: 1G
+
+  # ==================== 前端服务 ====================
+  admin-web:
+    build:
+      context: .
+      dockerfile: admin-web/Dockerfile
+    container_name: agent-admin-web
+    restart: unless-stopped
+    networks:
+      - agent-network
+    labels:
+      - "com.agent.service.name=Admin Web UI"
+      - "com.agent.service.description=AI Agent 记忆系统前端界面"
+      - "com.agent.service.type=frontend"
+      - "com.agent.service.version=0.1.0"
+    depends_on:
+      app:
+        condition: service_healthy
+    environment:
+      NGINX_HOST: localhost
+      NGINX_PORT: 80
+      TZ: Asia/Shanghai
+    ports:
+      - "3000:80"
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+        reservations:
+          memory: 128M

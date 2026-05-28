@@ -17,12 +17,12 @@ ALTER TABLE users ALTER COLUMN password_hash SET NOT NULL;
 ALTER TABLE users ALTER COLUMN is_admin SET NOT NULL;
 
 -- 4. 创建第一个管理员用户（username: admin, password: admin123）
--- bcrypt hash of "admin123": $2b$12$EixZaYVK1fsbw1ZfbX3OXePaWxn96p36WQoeG6Lruj3vjPGga31lW
+-- bcrypt hash of "admin123": $2b$12$ZrMTBqkZm8OMtIzxiKSc6.fugqnZDXjhpddCRt3ru8VTRIzQAJbq2
 INSERT INTO users (id, username, password_hash, is_admin, created_at, updated_at)
 VALUES (
     gen_random_uuid(),
     'admin',
-    '$2b$12$EixZaYVK1fsbw1ZfbX3OXePaWxn96p36WQoeG6Lruj3vjPGga31lW',
+    '$2b$12$ZrMTBqkZm8OMtIzxiKSc6.fugqnZDXjhpddCRt3ru8VTRIzQAJbq2',
     TRUE,
     NOW(),
     NOW()

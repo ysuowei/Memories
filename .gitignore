@@ -55,3 +55,9 @@ logs/
 milvus.db/
 data/
 models/cache/
+
+# Frontend
+admin-web/node_modules/
+admin-web/dist/
+admin-web/.vscode/
+admin-web/*.log
