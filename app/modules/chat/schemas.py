@@ -2,6 +2,7 @@
 
 任务 1.3.3：基础 ChatRequest / ChatResponse
 任务 2.3.4：扩展 stream（请求） / memory_id / turn_id（响应）字段
+任务 3.3.2：移除 ChatRequest.user_id，改为从 JWT token 提取
 """
 from __future__ import annotations
 
@@ -11,7 +12,6 @@ from pydantic import BaseModel, Field
 
 
 class ChatRequest(BaseModel):
-    user_id: UUID
     session_id: UUID | None = None
     message: str = Field(..., min_length=1)
     # None 表示走 .env LLM_STREAM_ENABLED 默认；显式 True/False 时由请求体覆盖

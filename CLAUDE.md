@@ -8,8 +8,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 一、项目现状（重要：先读这里再动手）
 
-- **当前阶段**：**第二阶段已完成**（核心功能开发，含 2.1 / 2.2 / 2.3）；**第三阶段尚未开始**（分层记忆、归档、提炼、记忆管理 API、JWT 认证、数据隔离）。
-- **仓库内容**：`docs/` 设计文档 + 完整代码骨架（`app/modules/{memory,session,retrieval,chat}` 已实现）+ Docker 三件套（Milvus / PostgreSQL / Redis + app 服务）+ 远程嵌入 / 重排 / LLM 接入（OpenAI 兼容协议）。`tests/` 目录结构已就位但**单测尚未编写**（4.2.1 任务）。
+- **当前阶段**：**第三阶段已完成**（高级检索与管理，含 3.1 / 3.2 / 3.3 / 3.4，共 12 个子任务）；**第四阶段尚未开始**（可观测性与优化）。
+- **仓库内容**：`docs/` 设计文档 + 完整功能实现（`app/modules/{memory,session,retrieval,chat,auth,admin}` 已实现）+ Docker 三件套（Milvus / PostgreSQL / Redis + app 服务）+ 远程嵌入 / 重排 / LLM 接入（OpenAI 兼容协议）+ JWT 认证 + 记忆管理 API + 管理员接口。`tests/` 目录结构已就位但**单测尚未编写**（4.2.1 任务）。
+- **重大变更（第三阶段）**：
+  - ✅ JWT 认证已实现，所有受保护接口需要 `Authorization: Bearer <token>` Header
+  - ✅ 用户数据隔离强化，`user_id` 从 JWT token 提取，不再接受请求参数传递
+  - ✅ 记忆管理 API 已实现（CRUD / 搜索 / 过滤 / 导出）
+  - ✅ 管理员接口已实现（用户管理 / 统计 / 归档 / 提炼）
+  - ✅ Redis 短期记忆缓存已实现
+  - ✅ 高级检索过滤已实现（时间衰减 / 去重 / 冲突解决）
 - **后续实例注意**：本文件 §五（目录结构）/ §七（数据模型）/ §十（常用命令）/ §十一（路线图）已与现实对齐；§六（架构）中部分组件（如知识图谱）仍属第四阶段规划。动手前仍建议用 `Glob` / `Read` 二次确认文件状态，避免基于过期记忆操作。
 - **设计文档自带免责声明**："文档部分内容可能由 AI 生成"——遇到与现实不符或明显错误的地方（见第九节），以工程合理性为准，不要照搬。
 - **结构与文档不一致提醒**：本仓库的代码结构采用**纵切业务域**模块化布局（详见第五节），与 `docs/` 任务清单里给出的扁平分层路径（如 `app/services/memory_service.py`）**不同**。遇到任务清单中的路径，按以下映射理解：
@@ -51,11 +58,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | Agent 框架 | LangChain v0.2 | ⚠️ 已装未用（chat/chain.py 用纯函数管道，避免 httpx 双连接池冲突）|
 | 向量数据库 | Milvus 2.4（standalone，向量维度 1024，索引 IVF_FLAT，COSINE）| ✅ |
 | 关系数据库 | PostgreSQL 16 | ✅ |
-| 缓存 | Redis 7 | ⚠️ 容器已起，业务尚未使用（3.1.1 短期记忆缓存任务）|
+| 缓存 | Redis 7 | ✅ 已实现短期记忆缓存（3.1.1）|
 | 嵌入模型 | `BAAI/bge-m3`（远程 API 调用） | ✅ |
 | 重排序模型 | `BAAI/bge-reranker-v2-m3`（远程 API 调用） | ✅ |
 | LLM | SiliconFlow / `Qwen/Qwen2.5-7B-Instruct`（OpenAI 兼容协议，远程） | ✅ |
-| 认证 | JWT | ⏳ 第三阶段（3.3.1）|
+| 认证 | JWT（python-jose + passlib） | ✅ 第三阶段已完成（3.3.1）|
 | 监控 | Prometheus + Grafana | ⏳ 第四阶段（4.3.3）|
 
 **远程 API 决策（任务 2.2 / 2.3）**：嵌入 / 重排 / LLM 统一通过 OpenAI 兼容协议远程调用，所有 base_url / model / api_key / 流式开关 / 超时 / max_tokens / temperature 走 `.env`，本机不加载 transformers / torch / sentence-transformers。`LLM_API_KEY` 留空时自动 fallback 到 `EMBEDDING_API_KEY`。
@@ -76,11 +83,11 @@ agents/                           # 仓库根（= 项目根）
 ├── docs/                         # ✅ 设计文档
 ├── config/                       # .gitkeep 占位
 ├── docker/                       # ✅ Dockerfile.app
-├── migrations/                   # ✅ 0001_init.sql（users / sessions / memories）
-├── scripts/                      # ✅ smoke_2_1.py / smoke_2_2.py / smoke_2_3.py / verify_services.sh
+├── migrations/                   # ✅ 0001_init.sql / 0002_add_auth_fields.sql / 0003_add_archived_field.sql
+├── scripts/                      # ✅ smoke_*.py / verify_services.sh
 ├── app/
 │   ├── __init__.py
-│   ├── main.py                   # ✅ FastAPI 入口，已注册 /health、/sessions、/chat
+│   ├── main.py                   # ✅ FastAPI 入口，已注册 /health、/sessions、/chat、/memories、/auth、/admin
 │   ├── shared/                   # 共享基础设施
 │   │   ├── __init__.py
 │   │   ├── config.py             # ✅ 应用配置（python-dotenv，集中暴露常量）
@@ -96,17 +103,19 @@ agents/                           # 仓库根（= 项目根）
 │   │   └── prompts.py            # ✅ SYSTEM_PROMPT + format_docs + build_messages
 │   ├── modules/                  # 业务域纵切目录
 │   │   ├── __init__.py
-│   │   ├── memory/               # 记忆域：CRUD、双写、重要性评分
+│   │   ├── memory/               # 记忆域：CRUD、双写、重要性评分、归档、提炼
 │   │   │   ├── __init__.py
 │   │   │   ├── models.py         # ✅
 │   │   │   ├── schemas.py        # ✅
-│   │   │   ├── repository.py     # ✅ PG/Milvus 双写 + search_vectors + get_many
-│   │   │   └── service.py        # ✅ save_memory + score_importance + decayed_importance
+│   │   │   ├── repository.py     # ✅ PG/Milvus 双写 + search_vectors + get_many + archive + refine
+│   │   │   ├── service.py        # ✅ save_memory + score_importance + decayed_importance + archive + refine
+│   │   │   ├── cache.py          # ✅ Redis 短期记忆缓存（3.1.1）
+│   │   │   └── router.py         # ✅ CRUD APIs（3.2.1 + 3.2.2 + 3.2.3）
 │   │   ├── retrieval/            # 检索域：多阶段流水线（无独立 HTTP 路由）
 │   │   │   ├── __init__.py
 │   │   │   ├── schemas.py        # ✅
-│   │   │   ├── filters.py        # ✅ 相似度阈值 + exclude_ids
-│   │   │   ├── pipeline.py       # ✅ 粗召回 → 精排 → 过滤 → 排序截断
+│   │   │   ├── filters.py        # ✅ 相似度阈值 + exclude_ids + 去重 + 冲突解决（3.4.2 + 3.4.3）
+│   │   │   ├── pipeline.py       # ✅ 粗召回 → 精排 → 过滤 → 排序截断 + Redis 缓存 + 时间衰减（3.1.1 + 3.4.1）
 │   │   │   └── service.py        # ✅ 对外唯一入口 retrieve_memories
 │   │   ├── chat/                 # 对话域：RAG 编排
 │   │   │   ├── __init__.py
@@ -118,16 +127,22 @@ agents/                           # 仓库根（= 项目根）
 │   │   │   ├── __init__.py
 │   │   │   ├── models.py         # ✅
 │   │   │   ├── schemas.py        # ✅
-│   │   │   ├── repository.py     # ✅
+│   │   │   ├── repository.py     # ✅ + 用户管理函数（3.3.3）
 │   │   │   ├── service.py        # ✅
 │   │   │   └── router.py         # ✅ /sessions
-│   │   ├── auth/                 # ⏳ 第三阶段（3.3.1 JWT 认证）
-│   │   │   └── __init__.py
-│   │   ├── admin/                # ⏳ 第三阶段（3.3.3 管理员接口）
-│   │   │   └── __init__.py
-│   │   └── export/               # ⏳ 第三阶段（3.2.3 记忆导出）
+│   │   ├── auth/                 # ✅ 第三阶段（3.3.1 JWT 认证）
+│   │   │   ├── __init__.py
+│   │   │   ├── schemas.py        # ✅ LoginRequest / TokenResponse
+│   │   │   ├── security.py       # ✅ JWT encode/decode + password hashing
+│   │   │   ├── dependencies.py   # ✅ get_current_user / get_current_admin
+│   │   │   └── router.py         # ✅ POST /auth/login
+│   │   ├── admin/                # ✅ 第三阶段（3.3.3 管理员接口 + 3.1.2 归档 + 3.1.3 提炼）
+│   │   │   ├── __init__.py
+│   │   │   ├── schemas.py        # ✅ UserResponse / ArchiveResponse / RefineResponse
+│   │   │   └── router.py         # ✅ 用户管理 / 统计 / 归档 / 提炼
+│   │   └── export/               # ⚠️ 已合并到 memory/router.py（GET /memories/export）
 │   │       └── __init__.py
-│   ├── tasks/                    # ⏳ 第三阶段（3.1.2 归档 / 3.1.3 提炼）
+│   ├── tasks/                    # ⚠️ 归档/提炼改为手动触发接口（POST /admin/archive|refine），无定时任务
 │   │   └── __init__.py
 │   └── utils/                    # 通用小工具
 │       └── __init__.py
@@ -159,16 +174,28 @@ agents/                           # 仓库根（= 项目根）
 5. **测试目录镜像模块**：`tests/unit/modules/<domain>/` 与 `app/modules/<domain>/` 一一对应；跨模块联动测试放 `tests/integration/`。
 6. **占位文件规则**：Python 包目录用 `__init__.py`；非 Python 目录（`config/`、`docker/`）用 `.gitkeep`。两者不混用。
 
-### 当前进度（第二阶段完成态）
+### 当前进度（第三阶段完成态）
 
-- **已实现接口**：`GET /health`、`POST /sessions`、`GET /sessions`、`GET /sessions/{id}`、`POST /chat`（流式 + 非流式）
+- **已实现接口**：
+  - 认证：`POST /auth/login`
+  - 会话：`POST /sessions`、`GET /sessions`、`GET /sessions/{id}`
+  - 对话：`POST /chat`（流式 + 非流式）
+  - 记忆管理：`GET /memories`、`GET /memories/{id}`、`PUT /memories/{id}`、`DELETE /memories/{id}`、`GET /memories/export`
+  - 管理员：`GET /admin/users`、`POST /admin/users`、`DELETE /admin/users/{id}`、`GET /admin/stats`、`GET /admin/memories`、`POST /admin/archive`、`POST /admin/refine`
 - **已实现脚本**：
   - `scripts/smoke_2_1.py` — 验证 PG 双写 + Milvus 集合创建 + 会话查询
   - `scripts/smoke_2_2.py` — 验证粗召回 + 精排 + 过滤的完整检索链路
   - `scripts/smoke_2_3.py` — 验证 /chat 端到端（多轮非流式 + 一轮流式 SSE）
+  - `scripts/smoke_3_1.py` — 验证 Redis 缓存 + 时间过滤 + 去重 + 冲突解决
+  - `scripts/smoke_3_2.py` — 验证记忆 CRUD + 搜索过滤 + 导出
+  - `scripts/smoke_3_3.py` — 验证 JWT 认证 + 数据隔离 + 管理员接口
+  - `scripts/smoke_3_1_2_3.py` — 验证归档任务 + 提炼任务
   - `scripts/verify_services.sh` — 验证 docker-compose 服务可达
-- **已实现迁移**：`migrations/0001_init.sql`（users / sessions / memories + 索引）
-- **待填充**：`auth/` / `admin/` / `export/` / `tasks/` 仅有 `__init__.py`；单测目录已建好但尚无用例
+- **已实现迁移**：
+  - `migrations/0001_init.sql`（users / sessions / memories + 索引）
+  - `migrations/0002_add_auth_fields.sql`（users 表新增 password_hash / is_admin）
+  - `migrations/0003_add_archived_field.sql`（memories 表新增 is_archived）
+- **待填充**：单测目录已建好但尚无用例（4.2.1 任务）
 
 ---
 
@@ -205,9 +232,13 @@ agents/                           # 仓库根（= 项目根）
   "entities": ["人名", "产品名", "..."],
   "topics": ["对话主题标签"],
   "importance_score": 0.5,  // 0~1
+  "is_archived": false,      // 第三阶段新增（3.1.2）
   "embedding": [/* 1024 维 */]
 }
 ```
+
+**第三阶段新增字段**：
+- `is_archived`：归档标记，默认 false。归档后的记忆不参与检索（在 `repository.get_many()` 中自动过滤）。
 
 ### 7.2 重要性评分（写入时计算）
 
@@ -226,13 +257,16 @@ agents/                           # 仓库根（= 项目根）
 | 精排 | `bge-reranker-v2-m3` 交叉编码器 | 10–20 |
 | 过滤 | 规则 + LLM 判断 | 3–8 |
 
-过滤硬规则：
+过滤硬规则（第三阶段已实现）：
 
 - 余弦相似度 `< 0.6` 直接丢弃
-- 记忆 > 1 年：除非相似度 `> 0.85`，否则丢弃
-- 内容相似度 `> 0.9` 的多条记忆，只保留最新一条
-- 同一问题的新旧矛盾回答，只保留最新正确版本
+- 记忆 > 1 年：除非相似度 `> 0.85`，否则丢弃（**时间衰减，3.4.1**）
+- 内容相似度 `> 0.9` 的多条记忆，只保留最新一条（**去重，3.4.2**）
+- 同一问题的新旧矛盾回答，只保留最新正确版本（**冲突解决，3.4.3**）
 - 当前会话已出现过的记忆不重复注入
+- **归档记忆自动过滤**：`is_archived=true` 的记忆在 `repository.get_many()` 中被过滤（**3.1.2**）
+
+**Redis 短期记忆缓存（3.1.1）**：检索前先查 Redis，命中则合并到检索结果，强制高相关（relevance_score=1.0）。
 
 ### 7.4 Prompt 注入约定
 
@@ -280,15 +314,17 @@ agents/                           # 仓库根（= 项目根）
 
 ## 十、常用命令
 
-> 第一、二阶段已落地，下列命令均可直接执行。`pytest` 因测试用例（4.2.1 任务）尚未编写，暂仅命令可用、用例未填。
+> 第一、二、三阶段已落地，下列命令均可直接执行。`pytest` 因测试用例（4.2.1 任务）尚未编写，暂仅命令可用、用例未填。
 
 ### 必填配置（首次启动前）
 
 在 [.env](.env) 中至少填入 `EMBEDDING_API_KEY`（默认提供方为 SiliconFlow）；`LLM_API_KEY` 留空时自动 fallback 到 `EMBEDDING_API_KEY`，无需重复配置；`RERANKER_API_KEY` 若与嵌入同源亦可同值填写。
 
+**重要**：生产环境必须修改 `JWT_SECRET_KEY` 为强随机密钥（至少 32 字符）。
+
 ```bash
 # 安装依赖（已移除本地模型相关依赖，安装速度较快）
-pip install -r requirements.txt
+pip install -r app/requirements.txt
 
 # 启动基础服务（Milvus standalone / PostgreSQL / Redis + 应用容器）
 docker-compose up -d
@@ -299,10 +335,19 @@ uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 # 健康检查
 curl http://localhost:8000/health
 
+# 登录获取 token（默认管理员账号）
+curl -X POST http://localhost:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "admin", "password": "admin123"}'
+
 # 阶段性 smoke 验证（已落地脚本）
-python scripts/smoke_2_1.py     # 2.1 存储层：PG/Milvus 双写 + 会话查询
-python scripts/smoke_2_2.py     # 2.2 检索层：粗召回 + 精排 + 过滤
-python scripts/smoke_2_3.py     # 2.3 端到端：/chat 多轮非流式 + 一轮流式 SSE
+python scripts/smoke_2_1.py         # 2.1 存储层：PG/Milvus 双写 + 会话查询
+python scripts/smoke_2_2.py         # 2.2 检索层：粗召回 + 精排 + 过滤
+python scripts/smoke_2_3.py         # 2.3 端到端：/chat 多轮非流式 + 一轮流式 SSE
+python scripts/smoke_3_1.py         # 3.1 缓存 + 时间过滤 + 去重 + 冲突解决
+python scripts/smoke_3_2.py         # 3.2 记忆 CRUD + 搜索过滤 + 导出
+python scripts/smoke_3_3.py         # 3.3 JWT 认证 + 数据隔离 + 管理员接口
+python scripts/smoke_3_1_2_3.py     # 3.1.2 + 3.1.3 归档 + 提炼任务
 
 # 服务可达性快速验证
 bash scripts/verify_services.sh
@@ -323,6 +368,11 @@ locust -f tests/perf/locustfile.py
 - PostgreSQL：`localhost:5432`（库名 `agent_memory`）
 - Redis：`localhost:6379/0`
 
+### 默认账号（第三阶段新增）
+
+- 管理员：username=`admin`, password=`admin123`
+- 现有用户：password=`password123`
+
 ---
 
 ## 十一、实施路线图（用于定位"现在应该做什么"）
@@ -331,16 +381,17 @@ locust -f tests/perf/locustfile.py
 |---|---|---|---|---|
 | 一 | 第 1 周 | 环境搭建 | 目录结构、`requirements.txt`、`docker-compose.yml`、FastAPI 骨架、`/health` | ✅ 已完成 |
 | 二 | 第 2–3 周 | 核心功能 | 记忆双写、多阶段检索、RAG 链、`/chat` 接口 | ✅ 已完成 |
-| 三 | 第 4–5 周 | 进阶功能 | 分层记忆、归档、提炼、记忆管理 API、JWT 认证、数据隔离 | ⏳ 未开始 |
+| 三 | 第 4–5 周 | 进阶功能 | 分层记忆、归档、提炼、记忆管理 API、JWT 认证、数据隔离 | ✅ 已完成 |
 | 四 | 第 6–7 周 | 性能优化与测试 | 向量量化、缓存、批量、动态上下文、单测/集成/性能/准确率测试 | ⏳ 未开始 |
 | 五 | 第 8 周 | 部署与上线 | `docker-compose.prod.yml`、Nginx、HTTPS、备份、监控告警、文档 | ⏳ 未开始 |
 
-**当前位置**：第二阶段已全部完成（12 / 12 子任务，含 2.1 / 2.2 / 2.3），第三阶段尚未启动。后续 Claude 实例若被要求"开始下一步开发"，第一件事应该是与用户确认是否从任务 3.1.1（Redis 短期记忆缓存）开始，并核对以下关键决策是否仍然有效：
+**当前位置**：第三阶段已全部完成（12 / 12 子任务，含 3.1 / 3.2 / 3.3 / 3.4），第四阶段尚未启动。后续 Claude 实例若被要求"开始下一步开发"，第一件事应该是与用户确认是否从任务 4.1.1（向量索引优化）开始，并核对以下关键决策是否仍然有效：
 
 - **D1（LLM 提供方）**：当前为 SiliconFlow + `Qwen/Qwen2.5-7B-Instruct`（OpenAI 兼容协议）
 - **D2（嵌入 / 重排）**：远程 API（SiliconFlow 默认），本机不加载本地模型
 - **D3（密钥共用）**：`LLM_API_KEY` 留空时 fallback 到 `EMBEDDING_API_KEY`
 - **D4（流式开关）**：默认 `LLM_STREAM_ENABLED=true`，`/chat` 返回 SSE
+- **D5（认证方式）**：JWT 认证，30 天有效期，默认管理员 admin/admin123
 
 ---
 

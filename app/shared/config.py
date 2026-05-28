@@ -55,6 +55,8 @@ POSTGRES_URL: str = os.getenv(
     "postgresql://postgres:postgres@localhost:5432/agent_memory",
 )
 REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+REDIS_CACHE_TTL: int = _int("REDIS_CACHE_TTL", 3600)
+REDIS_RECENT_TURNS_LIMIT: int = _int("REDIS_RECENT_TURNS_LIMIT", 10)
 
 # ── 嵌入服务（远程 API，OpenAI 兼容）──────────────────────────
 EMBEDDING_API_BASE_URL: str = os.getenv(
@@ -83,6 +85,16 @@ LLM_TIMEOUT_SECONDS: float = _float("LLM_TIMEOUT_SECONDS", 60.0)
 LLM_STREAM_ENABLED: bool = _bool("LLM_STREAM_ENABLED", True)
 LLM_MAX_TOKENS: int = _int("LLM_MAX_TOKENS", 2048)
 LLM_TEMPERATURE: float = _float("LLM_TEMPERATURE", 0.7)
+
+# ── 高级检索过滤 ──────────────────────────────────────────
+RETRIEVAL_TIME_DECAY_DAYS: int = _int("RETRIEVAL_TIME_DECAY_DAYS", 365)
+RETRIEVAL_OLD_MEMORY_THRESHOLD: float = _float("RETRIEVAL_OLD_MEMORY_THRESHOLD", 0.85)
+RETRIEVAL_DEDUP_THRESHOLD: float = _float("RETRIEVAL_DEDUP_THRESHOLD", 0.9)
+
+# ── JWT 认证（任务 3.3.1）─────────────────────────────────
+JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "dev-secret-key-change-in-production")
+JWT_ALGORITHM: str = os.getenv("JWT_ALGORITHM", "HS256")
+JWT_EXPIRE_DAYS: int = _int("JWT_EXPIRE_DAYS", 30)
 
 
 def get_llm_api_key() -> str:

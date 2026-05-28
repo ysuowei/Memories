@@ -14,6 +14,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.shared import config, database, db, http_client, migrations, milvus
 from app.modules.session.router import router as session_router
 from app.modules.chat.router import router as chat_router
+from app.modules.memory.router import router as memory_router
+from app.modules.auth.router import router as auth_router
+from app.modules.admin.router import router as admin_router
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -64,6 +67,9 @@ app.add_middleware(
 
 app.include_router(session_router, prefix="/sessions", tags=["session"])
 app.include_router(chat_router, prefix="/chat", tags=["chat"])
+app.include_router(memory_router, prefix="/memories", tags=["memory"])
+app.include_router(auth_router, prefix="/auth", tags=["auth"])
+app.include_router(admin_router, prefix="/admin", tags=["admin"])
 
 
 @app.get("/health")

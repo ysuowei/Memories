@@ -10,12 +10,15 @@ SSE 帧格式：
   event: meta    data: {"session_id": "...", "memory_id": "...", "turn_id": N, "retrieved_memory_ids": [...]}
   event: done    data: {}
   event: error   data: {"message": "..."}     # 异常时
+
+任务 3.3.2：从 JWT token 提取 user_id，移除请求体中的 user_id 字段。
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Header
+from fastapi import APIRouter, Depends, Header
 from fastapi.responses import StreamingResponse
 
+from app.modules.auth.dependencies import get_current_user
 from app.modules.chat import service
 from app.modules.chat.schemas import ChatRequest, ChatResponse
 from app.shared import config
@@ -32,12 +35,19 @@ def _decide_stream(req_stream: bool | None, accept: str) -> bool:
 
 
 @router.post("")
-def chat(req: ChatRequest, accept: str = Header(default="")):
+def chat(
+    req: ChatRequest,
+    current_user: dict = Depends(get_current_user),
+    accept: str = Header(default=""),
+):
+    """对话接口（任务 3.3.2：从 JWT token 提取 user_id）。"""
+    user_id = current_user["user_id"]
+
     if _decide_stream(req.stream, accept):
         return StreamingResponse(
-            service.chat_stream(req),
+            service.chat_stream(req, user_id=user_id),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
-    response_model: ChatResponse = service.chat_sync(req)
+    response_model: ChatResponse = service.chat_sync(req, user_id=user_id)
     return response_model

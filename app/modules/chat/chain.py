@@ -4,6 +4,8 @@
 直接调用 app/shared/llm 与 app/modules/retrieval。未来若切到 LangChain 实现，
 对外仅 chat/service.py 调用本文件的几个 step 函数，替换内部即可。
 
+任务 3.3.2：retrieve_step 接受 user_id 参数（从 JWT token 提取）。
+
 四步：retrieve → build → generate → writeback
 """
 from __future__ import annotations
@@ -22,16 +24,19 @@ from app.shared import llm, prompts
 from app.shared.llm import ChatMessage
 
 
-def retrieve_step(req: ChatRequest) -> tuple[UUID, list[RetrievedMemory]]:
-    """确定 session_id（必要时新建会话），并执行多阶段检索。"""
+def retrieve_step(req: ChatRequest, *, user_id: UUID) -> tuple[UUID, list[RetrievedMemory]]:
+    """确定 session_id（必要时新建会话），并执行多阶段检索。
+
+    任务 3.3.2：user_id 从 JWT token 提取。
+    """
     if req.session_id is None:
-        new_session = create_session(SessionCreate(user_id=req.user_id, title=None))
+        new_session = create_session(SessionCreate(user_id=user_id, title=None))
         session_id = new_session.id
         retrieved: list[RetrievedMemory] = []
     else:
         session_id = req.session_id
         retrieved = retrieve_memories(RetrieveQuery(
-            user_id=req.user_id,
+            user_id=user_id,
             session_id=session_id,
             query=req.message,
         ))

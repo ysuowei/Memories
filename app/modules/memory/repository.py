@@ -2,19 +2,25 @@
 
 PG 与 Milvus 共用同一个 memory_id（UUID）；本轮不引入两阶段提交，
 失败时仅日志告警；2.2/2.3 接入真实嵌入与 LLM 之前不存在数据一致性硬需求。
+
+任务 3.2.1：新增 get_by_id / list_by_user / update_by_id / delete_by_id / delete_vector。
+任务 3.1.2：新增 archive_old_memories（归档低重要性且超过 1 年的记忆）。
+任务 3.1.3：新增 get_sessions_for_refine / get_session_memories（提炼任务）。
 """
 from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 
 from app.shared import db
 from app.shared.milvus import get_collection
 from app.modules.memory.models import memories
+from app.modules.session.models import sessions
 
 logger = logging.getLogger(__name__)
 
@@ -109,13 +115,18 @@ def list_by_session(session_id: UUID) -> list[dict[str, Any]]:
 
 
 def get_many(memory_ids: list[UUID]) -> list[dict[str, Any]]:
-    """按 memory_ids 批量取记忆。返回顺序按入参 memory_ids 对齐，缺失项被丢弃。"""
+    """按 memory_ids 批量取记忆。返回顺序按入参 memory_ids 对齐，缺失项被丢弃。
+
+    任务 3.1.2：过滤已归档记忆（is_archived=true）。
+    """
     if not memory_ids:
         return []
     engine = db.get_engine()
     with engine.connect() as conn:
         rows = conn.execute(
-            select(memories).where(memories.c.id.in_(memory_ids))
+            select(memories)
+            .where(memories.c.id.in_(memory_ids))
+            .where(memories.c.is_archived == False)  # noqa: E712
         ).all()
     by_id: dict[UUID, dict[str, Any]] = {r._mapping["id"]: dict(r._mapping) for r in rows}
     return [by_id[mid] for mid in memory_ids if mid in by_id]
@@ -161,3 +172,293 @@ def search_vectors(
             continue
         pairs.append((mid, float(hit.distance)))
     return pairs
+
+
+def get_by_id(memory_id: UUID, user_id: UUID) -> dict[str, Any] | None:
+    """按 memory_id 查询记忆，验证 user_id 匹配（任务 3.2.1）。
+
+    Args:
+        memory_id: 记忆 ID
+        user_id: 用户 ID（数据隔离）
+
+    Returns:
+        记忆字典，若不存在或 user_id 不匹配返回 None
+    """
+    engine = db.get_engine()
+    with engine.connect() as conn:
+        row = conn.execute(
+            select(memories)
+            .where(memories.c.id == memory_id)
+            .where(memories.c.user_id == user_id)
+        ).one_or_none()
+    return dict(row._mapping) if row is not None else None
+
+
+def list_by_user(
+    *,
+    user_id: UUID,
+    session_id: UUID | None = None,
+    start_date: datetime | None = None,
+    end_date: datetime | None = None,
+    min_importance: float | None = None,
+    keyword: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+) -> tuple[int, list[dict[str, Any]]]:
+    """按用户查询记忆列表，支持过滤（任务 3.2.1 + 3.2.2）。
+
+    Args:
+        user_id: 用户 ID（必填）
+        session_id: 会话 ID（可选）
+        start_date: 时间范围起点（可选）
+        end_date: 时间范围终点（可选）
+        min_importance: 最低重要性（可选）
+        keyword: 关键词搜索（可选，ILIKE）
+        limit: 分页大小
+        offset: 分页偏移
+
+    Returns:
+        (总数, 记忆列表)
+    """
+    engine = db.get_engine()
+
+    # 构造 WHERE 条件
+    conditions = [memories.c.user_id == user_id]
+    if session_id is not None:
+        conditions.append(memories.c.session_id == session_id)
+    if start_date is not None:
+        conditions.append(memories.c.created_at >= start_date)
+    if end_date is not None:
+        conditions.append(memories.c.created_at <= end_date)
+    if min_importance is not None:
+        conditions.append(memories.c.importance_score >= min_importance)
+    if keyword is not None:
+        keyword_pattern = f"%{keyword}%"
+        conditions.append(
+            (memories.c.user_query.ilike(keyword_pattern)) |
+            (memories.c.ai_response.ilike(keyword_pattern))
+        )
+
+    with engine.connect() as conn:
+        # 查询总数
+        count_stmt = select(func.count()).select_from(memories).where(*conditions)
+        total = conn.execute(count_stmt).scalar_one()
+
+        # 查询分页数据
+        list_stmt = (
+            select(memories)
+            .where(*conditions)
+            .order_by(memories.c.created_at.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        rows = conn.execute(list_stmt).all()
+
+    return total, [dict(r._mapping) for r in rows]
+
+
+def update_by_id(
+    memory_id: UUID,
+    user_id: UUID,
+    *,
+    importance_score: float | None = None,
+    is_pinned: bool | None = None,
+) -> dict[str, Any] | None:
+    """更新记忆（任务 3.2.1）。
+
+    Args:
+        memory_id: 记忆 ID
+        user_id: 用户 ID（数据隔离）
+        importance_score: 新的重要性评分（可选）
+        is_pinned: 人工标记重要（可选）
+
+    Returns:
+        更新后的记忆字典，若不存在或 user_id 不匹配返回 None
+    """
+    engine = db.get_engine()
+
+    # 构造更新字段
+    values =
+    if importance_score is not None:
+        values["importance_score"] = importance_score
+    # is_pinned 当前数据库表中无此字段，暂时通过调整 importance_score 实现
+    # TODO: 后续可在 migrations 中添加 is_pinned 列
+    if is_pinned is not None and is_pinned:
+        # 人工标记重要 +0.5（与 service.score_importance 逻辑一致）
+        current = get_by_id(memory_id, user_id)
+        if current is None:
+            return None
+        values["importance_score"] = min(1.0, float(current["importance_score"]) + 0.5)
+
+    if not values:
+        return get_by_id(memory_id, user_id)
+
+    with engine.begin() as conn:
+        conn.execute(
+            update(memories)
+            .where(memories.c.id == memory_id)
+            .where(memories.c.user_id == user_id)
+            .values(**values)
+        )
+        row = conn.execute(
+            select(memories)
+            .where(memories.c.id == memory_id)
+            .where(memories.c.user_id == user_id)
+        ).one_or_none()
+
+    return dict(row._mapping) if row is not None else None
+
+
+def delete_by_id(memory_id: UUID, user_id: UUID) -> bool:
+    """删除记忆（PG）（任务 3.2.1）。
+
+    Args:
+        memory_id: 记忆 ID
+        user_id: 用户 ID（数据隔离）
+
+    Returns:
+        是否删除成功（True: 删除了 1 条，False: 不存在或 user_id 不匹配）
+    """
+    engine = db.get_engine()
+    with engine.begin() as conn:
+        result = conn.execute(
+            delete(memories)
+            .where(memories.c.id == memory_id)
+            .where(memories.c.user_id == user_id)
+        )
+    return result.rowcount > 0
+
+
+def delete_vector(memory_id: UUID) -> None:
+    """删除 Milvus 向量（任务 3.2.1）。
+
+    Args:
+        memory_id: 记忆 ID
+    """
+    try:
+        collection = get_collection()
+        collection.delete(expr=f'id == "{str(memory_id)}"')
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("milvus delete failed for memory_id=%s: %s", memory_id, exc)
+
+
+def archive_old_memories(
+    importance_threshold: float = 0.3,
+    age_days: int = 365,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """归档低重要性且超过指定天数的记忆（任务 3.1.2）。
+
+    Args:
+        importance_threshold: 重要性阈值（默认 0.3）
+        age_days: 年龄阈值（默认 365 天）
+        dry_run: 仅统计不实际归档
+
+    Returns:
+        {"archived_count": int, "affected_users": int, "oldest_archived": datetime | None}
+    """
+    engine = db.get_engine()
+    cutoff_date = datetime.now(timezone.utc) - timedelta(days=age_days)
+
+    with engine.connect() as conn:
+        # 查询符合条件的记忆
+        stmt = select(
+            memories.c.id,
+            memories.c.user_id,
+            memories.c.created_at,
+        ).where(
+            memories.c.is_archived == False,  # noqa: E712
+            memories.c.importance_score < importance_threshold,
+            memories.c.created_at < cutoff_date,
+        )
+        rows = conn.execute(stmt).all()
+
+        if not rows:
+            return {
+                "archived_count": 0,
+                "affected_users": 0,
+                "oldest_archived": None,
+            }
+
+        memory_ids = [row.id for row in rows]
+        user_ids = {row.user_id for row in rows}
+        oldest = min(row.created_at for row in rows)
+
+        if dry_run:
+            return {
+                "archived_count": len(memory_ids),
+                "affected_users": len(user_ids),
+                "oldest_archived": oldest,
+            }
+
+    # 实际归档
+    with engine.begin() as conn:
+        conn.execute(
+            update(memories)
+            .where(memories.c.id.in_(memory_ids))
+            .values(is_archived=True)
+        )
+
+    return {
+        "archived_count": len(memory_ids),
+        "affected_users": len(user_ids),
+        "oldest_archived": oldest,
+    }
+
+
+def get_sessions_for_refine(
+    min_memory_count: int = 5,
+    inactive_days: int = 7,
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    """查询符合提炼条件的会话（任务 3.1.3）。
+
+    Args:
+        min_memory_count: 最少记忆数
+        inactive_days: 最后更新距今天数
+        limit: 最多返回会话数
+
+    Returns:
+        [{"session_id": UUID, "memory_count": int, "last_updated": datetime}, ...]
+    """
+    engine = db.get_engine()
+    cutoff_date = datetime.now(timezone.utc) - timedelta(days=inactive_days)
+
+    with engine.connect() as conn:
+        # 按 session_id 分组，统计记忆数和最后更新时间
+        stmt = (
+            select(
+                sessions.c.id.label("session_id"),
+                func.count(memories.c.id).label("memory_count"),
+                func.max(sessions.c.updated_at).label("last_updated"),
+            )
+            .join(memories, sessions.c.id == memories.c.session_id)
+            .where(sessions.c.updated_at < cutoff_date)
+            .group_by(sessions.c.id)
+            .having(func.count(memories.c.id) >= min_memory_count)
+            .order_by(func.max(sessions.c.updated_at).desc())
+            .limit(limit)
+        )
+        rows = conn.execute(stmt).all()
+
+    return [dict(r._mapping) for r in rows]
+
+
+def get_session_memories(session_id: UUID) -> list[dict[str, Any]]:
+    """查询会话的所有记忆（任务 3.1.3，用于提炼）。
+
+    Args:
+        session_id: 会话 ID
+
+    Returns:
+        记忆列表（按 turn_id 排序）
+    """
+    engine = db.get_engine()
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(memories)
+            .where(memories.c.session_id == session_id)
+            .where(memories.c.is_archived == False)  # noqa: E712
+            .order_by(memories.c.turn_id)
+        ).all()
+    return [dict(r._mapping) for r in rows]
