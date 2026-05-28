@@ -24,7 +24,6 @@ echo "== 服务可用性验证 =="
 check "Milvus     (http://localhost:9091/healthz)"  curl -fsS http://localhost:9091/healthz
 check "PostgreSQL (localhost:5432)"                 bash -c 'echo > /dev/tcp/localhost/5432'
 check "Redis      (localhost:6379)"                 bash -c 'echo > /dev/tcp/localhost/6379'
-check "Ollama     (http://localhost:11434/api/tags)" curl -fsS http://localhost:11434/api/tags
 echo
 echo "通过: $PASS    失败: $FAIL"
 

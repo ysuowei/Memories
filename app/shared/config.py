@@ -28,5 +28,5 @@ REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 
 EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "BAAI/bge-m3")
 RERANKER_MODEL: str = os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3")
-LLM_MODEL: str = os.getenv("LLM_MODEL", "qwen2.5:14b")
-OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+
+# LLM 相关配置（如 LLM_MODEL / API key / base url）待任务 2.3 决策提供方后再加。

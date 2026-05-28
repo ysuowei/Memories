@@ -297,9 +297,8 @@ prompt = ChatPromptTemplate.from_template("""
 【你的回答】
 """)
 
-# 这里替换为你的LLM
-from langchain_community.llms import Ollama
-llm = Ollama(model="qwen2.5:14b")
+# 这里替换为你的LLM（任务 2.3 决策提供方后实例化）
+llm = ...  # TODO(2.3): 替换为目标 LLM 客户端
 
 rag_chain = (
     {"context": retriever | rerank | format_docs, "question": RunnablePassthrough()}

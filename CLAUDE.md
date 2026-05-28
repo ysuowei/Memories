@@ -54,7 +54,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 | 缓存 | Redis 7 |
 | 嵌入模型 | `BAAI/bge-m3` |
 | 重排序模型 | `BAAI/bge-reranker-v2-m3` |
-| LLM | `qwen2.5:14b`，通过本地 Ollama 调用 |
+| LLM | 待任务 2.3 决策（候选：OpenAI / DashScope / Claude / ChatGLM / Kimi 等） |
 | 认证 | JWT |
 | 监控 | Prometheus + Grafana（第四阶段引入） |
 
@@ -82,7 +82,7 @@ agents/                           # 仓库根（= 项目根）
 │   │   ├── database.py           # PostgreSQL + Milvus + Redis 连接池
 │   │   ├── embeddings.py         # BGE-m3 封装
 │   │   ├── reranker.py           # BGE-reranker-v2-m3 封装
-│   │   ├── llm.py                # Ollama / LLM 客户端
+│   │   ├── llm.py                # LLM 客户端（提供方待 2.3 决策）
 │   │   ├── prompts.py            # Prompt 模板与 token 计数
 │   │   ├── logger.py             # 日志
 │   │   └── exceptions.py         # 全局异常处理
@@ -281,11 +281,8 @@ agents/                           # 仓库根（= 项目根）
 # 安装依赖
 pip install -r requirements.txt
 
-# 启动基础服务（Milvus / PostgreSQL / Redis / Ollama）
+# 启动基础服务（Milvus / PostgreSQL / Redis）
 docker-compose up -d
-
-# 下载本地 LLM
-ollama pull qwen2.5:14b
 
 # 启动 API 服务（开发模式）
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
@@ -308,7 +305,6 @@ locust -f tests/perf/locustfile.py
 - Milvus 控制台：`http://localhost:9091`
 - PostgreSQL：`localhost:5432`（库名 `agent_memory`）
 - Redis：`localhost:6379/0`
-- Ollama：`http://localhost:11434`
 
 ---
 
@@ -329,6 +325,6 @@ locust -f tests/perf/locustfile.py
 ## 十二、与用户的工作约定
 
 - **语言**：全程使用中文进行沟通、代码注释、提交信息、文档撰写。
-- **工作流**：严格遵循三阶段——【分析问题】→【细化方案】→【执行方案】。每个阶段开头声明阶段名，**未经用户明确指示禁止跨阶段**；不允许在分析阶段直接产出可运行代码。
+- **Git 提交策略（用户偏好）**：**默认不自动 `git add` / `git commit`**。完成任何代码或配置改动后，仅汇报"已改动哪些文件、未提交"，由用户在合适时机显式指示"提交"或自行处理。例外：仅当用户在当前任务中明确说"顺便提交"/"完成后提交"等指令时才执行提交。**不**自动暂存到 index、**不**自动推送远程。
 - **禁止事项**：未经允许不提交 / 推送代码、不启动服务、不编造不存在的库或 API。
 - **类型规范**：若引入 TypeScript 子项目，严格类型定义，避免 `any`。

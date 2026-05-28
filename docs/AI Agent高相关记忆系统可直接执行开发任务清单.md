@@ -19,14 +19,14 @@
 |---|---|---|---|
 |1\.1\.1 创建项目结构|按以下目录结构初始化 Git 仓库<br>`\&lt;br\&gt;agent\-memory\-system/\&lt;br\&gt;├── app/\&lt;br\&gt;│   ├── api/\&lt;br\&gt;│   ├── core/\&lt;br\&gt;│   ├── models/\&lt;br\&gt;│   ├── services/\&lt;br\&gt;│   └── utils/\&lt;br\&gt;├── config/\&lt;br\&gt;├── docker/\&lt;br\&gt;├── tests/\&lt;br\&gt;├── requirements\.txt\&lt;br\&gt;└── docker\-compose\.yml\&lt;br\&gt;`|完整的项目目录结构|目录结构符合规范，Git 仓库初始化完成|
 |1\.1\.2 编写依赖清单|在 requirements\.txt 中添加所有依赖<br>`\&lt;br\&gt;fastapi==0\.110\.0\&lt;br\&gt;uvicorn==0\.29\.0\&lt;br\&gt;langchain==0\.2\.0\&lt;br\&gt;langchain\-milvus==0\.1\.0\&lt;br\&gt;langchain\-huggingface==0\.0\.3\&lt;br\&gt;pymilvus==2\.4\.0\&lt;br\&gt;psycopg2\-binary==2\.9\.9\&lt;br\&gt;redis==5\.0\.3\&lt;br\&gt;transformers==4\.40\.0\&lt;br\&gt;torch==2\.2\.1\&lt;br\&gt;sentence\-transformers==2\.7\.0\&lt;br\&gt;python\-multipart==0\.0\.9\&lt;br\&gt;python\-dotenv==1\.0\.1\&lt;br\&gt;pydantic==2\.6\.4\&lt;br\&gt;`|requirements\.txt|执行`pip install \-r requirements\.txt`无报错|
-|1\.1\.3 配置环境变量|创建\.env 文件，包含以下变量<br>`\&lt;br\&gt;ENV=development\&lt;br\&gt;API\_HOST=0\.0\.0\.0\&lt;br\&gt;API\_PORT=8000\&lt;br\&gt;MILVUS\_URI=http://localhost:19530\&lt;br\&gt;POSTGRES\_URL=postgresql://postgres:postgres@localhost:5432/agent\_memory\&lt;br\&gt;REDIS\_URL=redis://localhost:6379/0\&lt;br\&gt;EMBEDDING\_MODEL=BAAI/bge\-m3\&lt;br\&gt;RERANKER\_MODEL=BAAI/bge\-reranker\-v2\-m3\&lt;br\&gt;LLM\_MODEL=qwen2\.5:14b\&lt;br\&gt;OLLAMA\_BASE\_URL=http://localhost:11434\&lt;br\&gt;`|\.env\.example 和\.env 文件|环境变量配置完整，敏感信息不提交到 Git|
+|1\.1\.3 配置环境变量|创建\.env 文件，包含以下变量<br>`\&lt;br\&gt;ENV=development\&lt;br\&gt;API\_HOST=0\.0\.0\.0\&lt;br\&gt;API\_PORT=8000\&lt;br\&gt;MILVUS\_URI=http://localhost:19530\&lt;br\&gt;POSTGRES\_URL=postgresql://postgres:postgres@localhost:5432/agent\_memory\&lt;br\&gt;REDIS\_URL=redis://localhost:6379/0\&lt;br\&gt;EMBEDDING\_MODEL=BAAI/bge\-m3\&lt;br\&gt;RERANKER\_MODEL=BAAI/bge\-reranker\-v2\-m3\&lt;br\&gt;`|\.env\.example 和\.env 文件|环境变量配置完整，敏感信息不提交到 Git|
 
 ### 任务 1\.2：Docker 环境部署
 
 |子任务|具体操作|交付物|验收标准|
 |---|---|---|---|
-|1\.2\.1 编写 docker\-compose\.yml|包含 Milvus、PostgreSQL、Redis、Ollama 服务<br>Milvus 使用 standalone 模式<br>PostgreSQL 初始化 agent\_memory 数据库<br>Redis 配置持久化|docker\-compose\.yml|执行`docker\-compose up \-d`所有服务正常启动|
-|1\.2\.2 验证服务可用性|1\. 访问 Milvus 控制台：[http://localhost:9091](http://localhost:9091)<br>2\. 连接 PostgreSQL 数据库<br>3\. 连接 Redis 服务<br>4\. 执行`ollama pull qwen2\.5:14b`|服务验证报告|所有服务正常运行，Ollama 模型下载完成|
+|1\.2\.1 编写 docker\-compose\.yml|包含 Milvus、PostgreSQL、Redis 服务<br>Milvus 使用 standalone 模式<br>PostgreSQL 初始化 agent\_memory 数据库<br>Redis 配置持久化|docker\-compose\.yml|执行`docker\-compose up \-d`所有服务正常启动|
+|1\.2\.2 验证服务可用性|1\. 访问 Milvus 控制台：[http://localhost:9091](http://localhost:9091)<br>2\. 连接 PostgreSQL 数据库<br>3\. 连接 Redis 服务|服务验证报告|所有服务正常运行|
 
 ### 任务 1\.3：FastAPI 基础框架搭建
 
@@ -62,7 +62,7 @@
 
 |子任务|具体操作|交付物|验收标准||||||
 |---|---|---|---|---|---|---|---|---|
-|2\.3\.1 实现 LLM 客户端|封装 Ollama 客户端<br>支持流式输出<br>添加超时处理|app/core/\[llm\.py\]\(llm\.py\)|可以正常调用 LLM 生成回答，支持流式输出||||||
+|2\.3\.1 实现 LLM 客户端|封装 LLM 客户端（提供方按 2\.3 决策）<br>支持流式输出<br>添加超时处理|app/core/\[llm\.py\]\(llm\.py\)|可以正常调用 LLM 生成回答，支持流式输出||||||
 |2\.3\.2 设计记忆注入 Prompt|实现 format\_docs 函数<br>将检索到的记忆格式化为指定格式<br>添加系统提示词|app/core/\[prompts\.py\]\(prompts\.py\)|记忆注入格式正确，系统提示词清晰||||||
 |2\.3\.3 构建 RAG 链|使用 LangChain Runnable 构建 RAG 链<br>\\`\\`\`python<br>rag\_chain = \(<br>    \{\&\#34;context\&\#34;: retriever|rerank|format\_docs, \&\#34;question\&\#34;: RunnablePassthrough\(\)\}|prompt|llm|StrOutputParser\(\)<br>\)<br>\\`\\`\`|app/services/agent\\\[\_service\.py\]\(\_service\.py\)|RAG 链可以正常运行，生成包含历史信息的回答|
 |2\.3\.4 实现聊天接口|创建 /chat 接口<br>1\. 接收用户提问和 session\_id<br>2\. 检索相关记忆<br>3\. 调用 LLM 生成回答<br>4\. 保存会话记录到知识库<br>5\. 返回回答|app/api/\[chat\.py\]\(chat\.py\)|调用聊天接口可以正常对话，AI 能够记住之前的信息||||||

@@ -1,12 +1,12 @@
 # docker-compose.yml
-# 第一阶段任务 1.2.1：Milvus(2.4 standalone) + PostgreSQL + Redis + Ollama
+# 第一阶段任务 1.2.1：Milvus(2.4 standalone) + PostgreSQL + Redis
 # 启动：docker-compose up -d
 # 关停：docker-compose down
 # 完全清空（含数据）：docker-compose down -v
 #
 # Milvus standalone 由 etcd + minio + milvus-standalone 三件套组成，缺一不可。
-# Ollama：Windows Docker Desktop 下 GPU passthrough 配置复杂，本配置仅 CPU。
-#         若需 GPU，建议本机直接安装 Ollama 并注释掉本服务，调整 OLLAMA_BASE_URL。
+# LLM 提供方待任务 2.3 决策（候选：OpenAI / DashScope / Claude / ChatGLM / Kimi 等），
+# 决策后再回到本文件追加对应客户端服务或环境变量。
 
 services:
   # ── Milvus standalone 依赖：etcd + minio ─────────────────
@@ -110,19 +110,41 @@ services:
     networks:
       - agent-memory-net
 
-  # ── Ollama（CPU only）─────────────────────────────────────
-  ollama:
-    image: ollama/ollama:latest
-    container_name: agent-memory-ollama
+  # ── 应用服务（FastAPI + smoke 脚本执行环境）──────────────
+  # 用途：
+  #   1) 长驻：docker-compose up -d 启动后提供 http://localhost:8000
+  #   2) 一次性：docker-compose run --rm app python scripts/smoke_2_1.py
+  # 源码通过 volume 挂载，改代码即生效，不需要 rebuild。
+  # requirements.txt 改动时重新 build：docker-compose build app
+  app:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.app
+    container_name: agent-memory-app
+    environment:
+      ENV: development
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+      MILVUS_URI: http://milvus:19530
+      POSTGRES_URL: postgresql://postgres:postgres@postgres:5432/agent_memory
+      REDIS_URL: redis://redis:6379/0
     volumes:
-      - ollama_data:/root/.ollama
+      - ./:/app
     ports:
-      - "11434:11434"
+      - "8000:8000"
+    depends_on:
+      milvus:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 30s
+      start_period: 30s
       timeout: 10s
-      retries: 5
+      retries: 3
     networks:
       - agent-memory-net
 
@@ -132,7 +154,6 @@ volumes:
   milvus_data:
   postgres_data:
   redis_data:
-  ollama_data:
 
 networks:
   agent-memory-net:
