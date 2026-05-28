@@ -1,0 +1,212 @@
+version: '3.8'
+name: agent-memory-stack
+
+# 定义网络
+networks:
+  agent-network:
+    driver: bridge
+    name: agent-memory-network
+
+# 定义数据卷
+volumes:
+  postgres_data:
+    name: agent-postgres-data
+  redis_data:
+    name: agent-redis-data
+  etcd_data:
+    name: agent-etcd-data
+  minio_data:
+    name: agent-minio-data
+  milvus_data:
+    name: agent-milvus-data
+
+services:
+  # ==================== PostgreSQL 数据库 ====================
+  postgres:
+    # 使用国内镜像源（DaoCloud）
+    image: docker.m.daocloud.io/library/postgres:16-alpine
+    container_name: agents-postgres-1
+    restart: unless-stopped
+    networks:
+      - agent-network
+    labels:
+      - "com.agent.service.name=PostgreSQL Database"
+      - "com.agent.service.description=关系型数据库，存储用户、会话、记忆元数据"
+      - "com.agent.service.type=database"
+      - "com.agent.service.version=16"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: agent_memory
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+      TZ: Asia/Shanghai
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d agent_memory"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 256M
+
+  # ==================== Redis 缓存 ====================
+  redis:
+    # 使用国内镜像源（DaoCloud）
+    image: docker.m.daocloud.io/library/redis:7-alpine
+    container_name: agents-redis-1
+    restart: unless-stopped
+    networks:
+      - agent-network
+    labels:
+      - "com.agent.service.name=Redis Cache"
+      - "com.agent.service.description=短期记忆缓存，存储最近N轮对话"
+      - "com.agent.service.type=cache"
+      - "com.agent.service.version=7"
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: >
+      redis-server
+      --appendonly yes
+      --appendfsync everysec
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 128M
+
+  # ==================== etcd（Milvus 依赖）====================
+  etcd:
+    # 使用国内镜像源（DaoCloud，quay.io 镜像）
+    image: docker.m.daocloud.io/quay/coreos/etcd:v3.5.5
+    container_name: agents-etcd
+    restart: unless-stopped
+    networks:
+      - agent-network
+    labels:
+      - "com.agent.service.name=etcd"
+      - "com.agent.service.description=Milvus 元数据存储"
+      - "com.agent.service.type=metadata-store"
+      - "com.agent.service.version=3.5.5"
+    environment:
+      - ETCD_AUTO_COMPACTION_MODE=revision
+      - ETCD_AUTO_COMPACTION_RETENTION=1000
+      - ETCD_QUOTA_BACKEND_BYTES=4294967296
+      - ETCD_SNAPSHOT_COUNT=50000
+      - TZ=Asia/Shanghai
+    volumes:
+      - etcd_data:/etcd
+    command: etcd -advertise-client-urls=http://etcd:2379 -listen-client-urls http://0.0.0.0:2379 --data-dir /etcd
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 256M
+
+  # ==================== MinIO（Milvus 依赖）====================
+  minio:
+    # 使用国内镜像源（DaoCloud）
+    image: docker.m.daocloud.io/minio/minio:RELEASE.2023-03-20T20-16-18Z
+    container_name: agents-minio
+    restart: unless-stopped
+    networks:
+      - agent-network
+    labels:
+      - "com.agent.service.name=MinIO Object Storage"
+      - "com.agent.service.description=Milvus 对象存储，存储向量数据"
+      - "com.agent.service.type=object-storage"
+      - "com.agent.service.version=2023-03-20"
+    environment:
+      MINIO_ROOT_USER: minioadmin
+      MINIO_ROOT_PASSWORD: minioadmin
+      TZ: Asia/Shanghai
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/minio_data
+    command: minio server /minio_data --console-address ":9001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+      start_period: 30s
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+        reservations:
+          memory: 512M
+
+  # ==================== Milvus 向量数据库 ====================
+  milvus:
+    # 使用国内镜像源（DaoCloud）
+    image: docker.m.daocloud.io/milvusdb/milvus:v2.4.0
+    container_name: agents-milvus-standalone
+    restart: unless-stopped
+    networks:
+      - agent-network
+    labels:
+      - "com.agent.service.name=Milvus Vector Database"
+      - "com.agent.service.description=向量数据库，存储记忆嵌入向量"
+      - "com.agent.service.type=vector-database"
+      - "com.agent.service.version=2.4.0"
+    depends_on:
+      etcd:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    environment:
+      ETCD_ENDPOINTS: etcd:2379
+      MINIO_ADDRESS: minio:9000
+      MINIO_ACCESS_KEY_ID: minioadmin
+      MINIO_SECRET_ACCESS_KEY: minioadmin
+      MINIO_USE_SSL: "false"
+      COMMON_STORAGETYPE: minio
+      TZ: Asia/Shanghai
+    volumes:
+      - milvus_data:/var/lib/milvus
+    ports:
+      - "19530:19530"  # gRPC 端口
+      - "9091:9091"    # Attu Web UI 端口
+    command: ["milvus", "run", "standalone"]
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9091/healthz"]
+      interval: 30s
+      start_period: 90s
+      timeout: 20s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+        reservations:
+          memory: 2G
