@@ -1,7 +1,7 @@
-"""FastAPI 入口：注册 CORS、lifespan、健康检查。
+"""FastAPI 入口：注册 CORS、lifespan、路由、健康检查。
 
-任务 1.3.1：启动后 GET /health 返回 200。
-开发期 CORS 放宽到 *；生产收紧由阶段 5 部署文档处理。
+任务 2.1：lifespan 启动时执行 PG 迁移 + Milvus 集合创建，注册 session.router。
+失败仅日志告警，不阻止启动，使 /health 始终可用。
 """
 from __future__ import annotations
 
@@ -11,18 +11,38 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.shared import config, database
+from app.shared import config, database, db, migrations, milvus
+from app.modules.session.router import router as session_router
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    database.connect_all()
+    try:
+        executed = migrations.apply()
+        logger.info("migrations applied: %s", executed)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("migrations failed: %s", exc)
+
+    try:
+        milvus.ensure_collection()
+        logger.info("milvus collection ensured")
+    except Exception as exc:  # noqa: BLE001
+        logger.error("milvus ensure_collection failed: %s", exc)
+
+    try:
+        database.get_redis()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("redis connect failed: %s", exc)
+
     try:
         yield
     finally:
         database.close_all()
+        milvus.disconnect()
+        db.dispose_engine()
 
 
 app = FastAPI(
@@ -38,6 +58,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+app.include_router(session_router, prefix="/sessions", tags=["session"])
 
 
 @app.get("/health")
