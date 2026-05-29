@@ -43,8 +43,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 一、项目现状（重要：先读这里再动手）
 
-- **当前阶段**：**第 3.5 阶段已完成**（前端界面开发）；**第三阶段已完成**（高级检索与管理）；**第四阶段尚未开始**（可观测性与优化）。
-- **代码规模**：后端 79 个 Python 文件（~1,348 行），前端 25+ 个 TypeScript/TSX 文件，4 个数据库迁移文件。
+- **当前阶段**：**第四阶段进行中**（测试已完成，监控待启动）；**第 3.5 阶段已完成**（前端界面）；**第三阶段已完成**（高级检索与管理）；**第五阶段部分启动**（备份脚本已就绪）。
+- **代码规模**：后端 79 个 Python 文件（~1,348 行），前端 25+ 个 TypeScript/TSX 文件，4 个数据库迁移文件，测试套件 10+ 个文件（unit/integration/perf）。
 - **技术栈**：Python 3.11 + FastAPI + React 18 + TypeScript + Docker Compose + Milvus + PostgreSQL + Redis
 - **部署方式**：7 个 Docker 容器（admin-web / app / postgres / redis / milvus / etcd / minio）
 
@@ -53,6 +53,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - ✅ React 前端界面已实现（SSE 流式对话）
 - ✅ 记忆管理 API 已实现（CRUD / 搜索 / 过滤 / 导出）
 - ✅ 高级检索过滤已实现（时间衰减 / 去重 / 冲突解决）
+- ✅ 测试套件已搭建（pytest 单元 + 集成 + Locust 性能压测）
+- ✅ 数据备份脚本已就绪（`scripts/backup.sh` / `scripts/restore.sh`）
+- ✅ 架构文档已模块化拆分（6 个专项文档替代单一长文档）
 
 **注意事项**：
 - 本仓库采用**纵切业务域**模块化布局（`app/modules/<domain>/`），与任务清单中的扁平路径不同
@@ -114,7 +117,7 @@ docker-compose up -d
 | 认证 | JWT（python-jose + bcrypt） | ✅ |
 | 远程 API | OpenAI 兼容协议（嵌入/重排/LLM） | ✅ |
 
-完整技术栈详见：[docs/claudeLogs/architecture-analysis-2026-05-29.md](docs/claudeLogs/architecture-analysis-2026-05-29.md) §技术栈
+完整技术栈详见：[docs/claudeLogs/architecture-overview.md](docs/claudeLogs/architecture-overview.md) §技术栈
 
 ---
 
@@ -144,7 +147,7 @@ admin-web/src/
 └── ...
 ```
 
-完整目录结构详见：[docs/claudeLogs/architecture-analysis-2026-05-29.md](docs/claudeLogs/architecture-analysis-2026-05-29.md) §目录结构
+完整目录结构详见：[docs/claudeLogs/architecture-overview.md](docs/claudeLogs/architecture-overview.md) §目录结构
 
 ---
 
@@ -168,7 +171,7 @@ admin-web/src/
 5. 排序截断（relevance × importance，top 3-8）
 ```
 
-详见：[docs/claudeLogs/architecture-analysis-2026-05-29.md](docs/claudeLogs/architecture-analysis-2026-05-29.md) §核心数据流
+详见：[docs/claudeLogs/data-models-and-flow.md](docs/claudeLogs/data-models-and-flow.md) §核心数据流
 
 ---
 
@@ -190,7 +193,7 @@ admin-web/src/
 - 短期记忆：`recent:{user_id}:{session_id}` → 最近 10 轮
 - 嵌入缓存：`embed:{model}:{sha256(text)}` → 向量（7 天 TTL）
 
-详见：[docs/claudeLogs/architecture-analysis-2026-05-29.md](docs/claudeLogs/architecture-analysis-2026-05-29.md) §数据模型
+详见：[docs/claudeLogs/data-models-and-flow.md](docs/claudeLogs/data-models-and-flow.md) §数据模型
 
 ---
 
@@ -205,7 +208,7 @@ admin-web/src/
 | `/memories` | GET/PUT/DELETE | 记忆管理 | ✅ |
 | `/admin/*` | * | 管理员接口 | 🔐 Admin |
 
-完整接口清单详见：[docs/claudeLogs/architecture-analysis-2026-05-29.md](docs/claudeLogs/architecture-analysis-2026-05-29.md) §API 接口
+完整接口清单详见：[docs/claudeLogs/backend-modules.md](docs/claudeLogs/backend-modules.md) §API 接口
 
 ---
 
@@ -232,9 +235,22 @@ curl -X POST http://localhost:8000/auth/login \
   -H "Content-Type: application/json" \
   -d '{"username": "admin", "password": "admin123"}'
 
-# 运行验证脚本
-python scripts/smoke_3_3.py  # JWT 认证 + 数据隔离
-bash scripts/verify_services.sh  # 服务可达性
+# 运行 smoke 验证脚本
+python scripts/smoke_3_3.py        # JWT 认证 + 数据隔离
+python scripts/smoke_3_1_2_3.py    # 第三阶段全量验证
+bash scripts/verify_services.sh    # 服务可达性
+bash scripts/check_status.sh       # Docker 容器状态
+
+# 测试套件（第四阶段已就绪）
+pytest tests/unit/                 # 单元测试
+pytest tests/integration/          # 集成测试（端到端 RAG）
+pytest tests/unit/modules/memory/test_service.py  # 单文件
+pytest -k "test_security" -v       # 按关键字过滤
+locust -f tests/perf/locustfile.py --host=http://localhost:8000  # 性能压测
+
+# 数据备份与恢复（第五阶段已就绪）
+bash scripts/backup.sh             # 备份 PostgreSQL + Milvus + Redis
+bash scripts/restore.sh <date>     # 按日期恢复
 ```
 
 ---
@@ -267,8 +283,8 @@ bash scripts/verify_services.sh  # 服务可达性
 | 第二阶段 | ✅ | 记忆双写、多阶段检索、RAG 链 |
 | 第三阶段 | ✅ | 分层记忆、JWT 认证、记忆管理 API |
 | 第 3.5 阶段 | ✅ | React 前端界面、SSE 流式对话 |
-| 第四阶段 | ⏳ | 性能优化、测试、监控 |
-| 第五阶段 | ⏳ | 生产部署、HTTPS、备份 |
+| 第四阶段 | 🔄 | 测试套件 ✅（unit/integration/perf）；性能优化 ⏳；监控 ⏳ |
+| 第五阶段 | 🔄 | 备份脚本 ✅；HTTPS ⏳；生产部署 ⏳ |
 
 ---
 
@@ -277,7 +293,7 @@ bash scripts/verify_services.sh  # 服务可达性
 1. **前后端对齐问题**（已修复）：422 错误、嵌入 API 错误、SSE 帧解析错误
 2. **设计文档瑕疵**：时间戳获取错误、缺少过滤字段、未写 PostgreSQL 等
 
-详见：[docs/claudeLogs/architecture-analysis-2026-05-29.md](docs/claudeLogs/architecture-analysis-2026-05-29.md) §已知问题
+详见：[docs/claudeLogs/troubleshooting.md](docs/claudeLogs/troubleshooting.md) §已知问题
 
 ---
 
@@ -289,7 +305,7 @@ bash scripts/verify_services.sh  # 服务可达性
 - [ ] 分布式部署（Milvus 集群 / PG 主从）
 - [ ] 单元测试（目标覆盖率 > 80%）
 
-详见：[docs/claudeLogs/architecture-analysis-2026-05-29.md](docs/claudeLogs/architecture-analysis-2026-05-29.md) §后续优化
+详见：[docs/claudeLogs/troubleshooting.md](docs/claudeLogs/troubleshooting.md) §后续优化方向
 
 ---
 
