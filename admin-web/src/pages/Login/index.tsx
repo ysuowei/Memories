@@ -14,7 +14,7 @@ export const Login: React.FC = () => {
     try {
       await login(values.username, values.password);
       message.success('登录成功');
-      navigate('/chat');
+      navigate('/sessions');
     } catch (error: any) {
       message.error(error.response?.data?.detail || '登录失败，请检查用户名和密码');
     }

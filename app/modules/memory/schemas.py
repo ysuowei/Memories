@@ -58,6 +58,7 @@ class MemoryListQuery(BaseModel):
     end_date: datetime | None = None
     min_importance: float | None = None
     keyword: str | None = None
+    is_archived: bool | None = Field(default=None, description="None=默认过滤已归档, True=仅已归档, False=未归档")
     limit: int = Field(default=20, ge=1, le=100)
     offset: int = Field(default=0, ge=0)
 

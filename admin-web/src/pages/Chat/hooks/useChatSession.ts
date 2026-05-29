@@ -1,0 +1,144 @@
+import { useState, useEffect, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { message } from 'antd';
+import { useSessionStore } from '@/stores/sessionStore';
+import { getChatStreamUrl } from '@/api/chat';
+import { useSSE } from '@/hooks/useSSE';
+import { Message, SSEMessage } from '@/types/api';
+
+export const useChatSession = (sessionId: string | undefined) => {
+  const navigate = useNavigate();
+  const { setCurrentSession, createSession } = useSessionStore();
+
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [inputValue, setInputValue] = useState('');
+  const [currentAIMessage, setCurrentAIMessage] = useState('');
+  const [isStreaming, setIsStreaming] = useState(false);
+  const [currentSessionId, setCurrentSessionId] = useState<string | null>(sessionId || null);
+  const [sseError, setSseError] = useState<string | null>(null);
+  const [sseUrl, setSseUrl] = useState<string | null>(null);
+  const [isCreatingSession, setIsCreatingSession] = useState(false);
+
+  const lastUserMessageRef = useRef<string>('');
+
+  // SSE 消息处理
+  const handleSSEMessage = (data: SSEMessage) => {
+    if (data.type === 'token') {
+      setCurrentAIMessage(prev => prev + data.content);
+      setSseError(null);
+    } else if (data.type === 'done') {
+      setMessages(prev => [
+        ...prev,
+        {
+          id: data.memory_id,
+          role: 'assistant',
+          content: currentAIMessage,
+          timestamp: new Date().toISOString()
+        }
+      ]);
+      setCurrentAIMessage('');
+      setIsStreaming(false);
+      setSseUrl(null);
+      setSseError(null);
+    } else if (data.type === 'error') {
+      message.error(data.message || '对话出错');
+      setIsStreaming(false);
+      setCurrentAIMessage('');
+      setSseUrl(null);
+      setSseError(data.message || '对话出错');
+    }
+  };
+
+  const { connect, disconnect } = useSSE(sseUrl, {
+    onMessage: handleSSEMessage,
+    onError: (error) => {
+      console.error('SSE 错误:', error);
+      setIsStreaming(false);
+      setCurrentAIMessage('');
+      setSseUrl(null);
+      setSseError('连接中断，请重试');
+    },
+    onOpen: () => {
+      setIsStreaming(true);
+      setSseError(null);
+    }
+  });
+
+  // 设置当前会话（如果有 sessionId）
+  useEffect(() => {
+    if (currentSessionId) {
+      setCurrentSession(currentSessionId);
+    }
+  }, [currentSessionId, setCurrentSession]);
+
+  // 启动 SSE 连接
+  useEffect(() => {
+    if (sseUrl) {
+      connect();
+    }
+    return () => {
+      disconnect();
+    };
+  }, [sseUrl, connect, disconnect]);
+
+  const handleSend = async () => {
+    if (!inputValue.trim() || isCreatingSession) return;
+
+    const userMessage: Message = {
+      id: Date.now().toString(),
+      role: 'user',
+      content: inputValue,
+      timestamp: new Date().toISOString()
+    };
+
+    // 立即显示用户消息
+    setMessages(prev => [...prev, userMessage]);
+    lastUserMessageRef.current = inputValue;
+    setInputValue('');
+    setSseError(null);
+
+    // 如果没有会话 ID，先创建会话
+    if (!currentSessionId) {
+      setIsCreatingSession(true);
+      try {
+        const newSessionId = await createSession();
+        setCurrentSessionId(newSessionId);
+        navigate(`/chat/${newSessionId}`, { replace: true });
+
+        // 创建成功后发送消息
+        const url = getChatStreamUrl(newSessionId, userMessage.content);
+        setSseUrl(url);
+      } catch (error) {
+        message.error('创建会话失败');
+        // 移除已显示的用户消息
+        setMessages(prev => prev.filter(m => m.id !== userMessage.id));
+      } finally {
+        setIsCreatingSession(false);
+      }
+    } else {
+      // 已有会话，直接发送
+      const url = getChatStreamUrl(currentSessionId, userMessage.content);
+      setSseUrl(url);
+    }
+  };
+
+  const handleRetry = () => {
+    if (lastUserMessageRef.current && currentSessionId) {
+      setSseError(null);
+      const url = getChatStreamUrl(currentSessionId, lastUserMessageRef.current);
+      setSseUrl(url);
+    }
+  };
+
+  return {
+    messages,
+    inputValue,
+    setInputValue,
+    currentAIMessage,
+    isStreaming: isStreaming || isCreatingSession,
+    currentSessionId,
+    sseError,
+    handleSend,
+    handleRetry
+  };
+};

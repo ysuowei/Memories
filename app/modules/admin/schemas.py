@@ -4,12 +4,14 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class UserResponse(BaseModel):
     """用户信息响应。"""
-    id: UUID
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+    user_id: UUID = Field(alias="id", serialization_alias="user_id")
     username: str
     is_admin: bool
     created_at: datetime

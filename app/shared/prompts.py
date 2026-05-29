@@ -5,13 +5,64 @@
 - format_docs：把检索到的记忆格式化为人类可读片段
 - build_messages：组装 messages 列表（system + user），含动态上下文裁剪
 
-token 估算本期采用纯字符长度法（中文 1 字符≈1 token，英文 4 字符≈1 token）。
-4.1.4 任务再考虑接入真实 tokenizer。
+任务 4.1.4：
+- 接入 tiktoken 真实 tokenizer（可选，fallback 到字符估算）
+- max_context_tokens 从 config.LLM_CONTEXT_WINDOW 动态读取
+- 预留 max_tokens 输出空间，防止上下文溢出
 """
 from __future__ import annotations
 
+import logging
+
 from app.modules.retrieval.schemas import RetrievedMemory
+from app.shared import config
 from app.shared.llm import ChatMessage
+
+logger = logging.getLogger(__name__)
+
+# ── Tokenizer（尝试 tiktoken，失败则 fallback）───────────
+_tokenizer: object | None = None
+
+
+def _load_tokenizer() -> object | None:
+    """懒加载 tiktoken，找不到则 fallback 到字符估算。"""
+    global _tokenizer
+    if _tokenizer is not None:
+        return _tokenizer if _tokenizer is not False else None  # noqa: E712
+    try:
+        import tiktoken
+        _tokenizer = tiktoken.get_encoding("cl100k_base")
+        logger.info("using tiktoken cl100k_base for token counting")
+        return _tokenizer
+    except Exception:
+        _tokenizer = False
+        logger.info("tiktoken not available, falling back to char estimation")
+        return None
+
+
+def estimate_tokens(text: str) -> int:
+    """Token 计数：优先 tiktoken，失败则字符估算。
+
+    字符估算规则：CJK 字符按 1 计，其他按 0.25 计。
+    """
+    if not text:
+        return 0
+
+    enc = _load_tokenizer()
+    if enc is not None:
+        try:
+            return len(enc.encode(text))
+        except Exception:
+            pass
+
+    cjk = 0
+    other = 0
+    for ch in text:
+        if "一" <= ch <= "鿿":
+            cjk += 1
+        else:
+            other += 1
+    return cjk + (other + 3) // 4
 
 
 SYSTEM_PROMPT = (
@@ -25,22 +76,17 @@ SYSTEM_PROMPT = (
 )
 
 
-def estimate_tokens(text: str) -> int:
-    """字符级 token 估算：CJK 字符按 1 计，其他按 0.25 计。
+def _context_budget() -> int:
+    """计算可用于注入记忆的 token 预算。
 
-    粗略但稳定，避免引入 tiktoken / transformers 依赖。
-    用于 build_messages 中动态裁剪上下文。
+    budget = context_window - max_tokens(output预留) - system_prompt - user_estimate
+    保留 10% 安全余量。
     """
-    if not text:
-        return 0
-    cjk = 0
-    other = 0
-    for ch in text:
-        if "一" <= ch <= "鿿":
-            cjk += 1
-        else:
-            other += 1
-    return cjk + (other + 3) // 4
+    window = config.LLM_CONTEXT_WINDOW
+    output = config.LLM_MAX_TOKENS
+    available = int(window * 0.9)  # 10% 安全余量
+    budget = available - output - estimate_tokens(SYSTEM_PROMPT)
+    return max(0, budget)
 
 
 def format_docs(memories: list[RetrievedMemory]) -> str:
@@ -68,15 +114,20 @@ def build_messages(
     user_message: str,
     retrieved: list[RetrievedMemory],
     *,
-    max_context_tokens: int = 6000,
+    max_context_tokens: int | None = None,
 ) -> list[ChatMessage]:
     """组装最终 messages：system → 历史记忆（嵌入 system content）→ user。
 
-    超 max_context_tokens 时按 final_score 降序裁剪：低分记忆优先丢弃，
+    上下文预算 = LLM_CONTEXT_WINDOW * 0.9 - LLM_MAX_TOKENS - SYSTEM_PROMPT_tokens
+    超预算时按 final_score 降序裁剪：低分记忆优先丢弃，
     若该记忆有 summary 则降级为只保留摘要。
+
+    若显式传入 max_context_tokens，则覆盖自动预算（测试兼容）。
     """
-    base_tokens = estimate_tokens(SYSTEM_PROMPT) + estimate_tokens(user_message)
-    budget = max(0, max_context_tokens - base_tokens)
+    budget = max_context_tokens if max_context_tokens is not None else _context_budget()
+    # 减去 user_message 本身的 token
+    budget -= estimate_tokens(user_message)
+    budget = max(0, budget)
 
     kept: list[RetrievedMemory] = []
     used = 0
@@ -93,6 +144,10 @@ def build_messages(
             if used + cost <= budget:
                 kept.append(_with_summary_only(mem))
                 used += cost
+
+    dropped = len(retrieved) - len(kept)
+    if dropped > 0:
+        logger.debug("context trim: kept=%d dropped=%d budget=%d used=%d", len(kept), dropped, budget, used)
 
     system_text = SYSTEM_PROMPT
     docs_text = format_docs(kept)

@@ -39,6 +39,7 @@ def list_memories(
     end_date: datetime | None = Query(None),
     min_importance: float | None = Query(None, ge=0, le=1),
     keyword: str | None = Query(None),
+    is_archived: bool | None = Query(None, description="None=默认过滤已归档, True=仅已归档, False=未归档"),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ) -> MemoryListResponse:
@@ -50,6 +51,7 @@ def list_memories(
         end_date=end_date,
         min_importance=min_importance,
         keyword=keyword,
+        is_archived=is_archived,
         limit=limit,
         offset=offset,
     )

@@ -1,0 +1,21 @@
+# Prometheus 配置（任务 4.3.3）
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  # FastAPI 应用指标
+  - job_name: 'agent-memory-app'
+    static_configs:
+      - targets: ['app:8000']
+    metrics_path: '/metrics'
+
+  # PostgreSQL Exporter（可选）
+  - job_name: 'postgres'
+    static_configs:
+      - targets: ['postgres-exporter:9187']
+
+  # Redis Exporter（可选）
+  - job_name: 'redis'
+    static_configs:
+      - targets: ['redis-exporter:9121']

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Layout as AntLayout, Menu, Button, Space, Typography } from 'antd';
-import { MessageOutlined, LogoutOutlined, UserOutlined } from '@ant-design/icons';
+import { MessageOutlined, LogoutOutlined, UserOutlined, UnorderedListOutlined, DatabaseOutlined } from '@ant-design/icons';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '@/stores/authStore';
 import './index.css';
@@ -24,12 +24,33 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
 
   const menuItems = [
     {
+      key: '/sessions',
+      icon: <UnorderedListOutlined />,
+      label: '会话列表',
+      onClick: () => navigate('/sessions')
+    },
+    {
       key: '/chat',
       icon: <MessageOutlined />,
       label: '对话',
       onClick: () => navigate('/chat')
+    },
+    {
+      key: '/memories',
+      icon: <DatabaseOutlined />,
+      label: '记忆管理',
+      onClick: () => navigate('/memories'),
+      disabled: true // 暂未实现
     }
   ];
+
+  // 智能匹配当前路由
+  const getSelectedKey = () => {
+    if (location.pathname.startsWith('/chat')) return '/chat';
+    if (location.pathname.startsWith('/sessions')) return '/sessions';
+    if (location.pathname.startsWith('/memories')) return '/memories';
+    return location.pathname;
+  };
 
   return (
     <AntLayout style={{ minHeight: '100vh' }}>
@@ -60,7 +81,7 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
         <Sider width={200} style={{ background: '#fff' }}>
           <Menu
             mode="inline"
-            selectedKeys={[location.pathname]}
+            selectedKeys={[getSelectedKey()]}
             style={{ height: '100%', borderRight: 0 }}
             items={menuItems}
           />

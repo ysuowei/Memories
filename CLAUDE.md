@@ -443,3 +443,160 @@ npm run lint                 # 代码检查
 - **Git 提交策略（用户偏好）**：**默认不自动 `git add` / `git commit`**。完成任何代码或配置改动后，仅汇报"已改动哪些文件、未提交"，由用户在合适时机显式指示"提交"或自行处理。例外：仅当用户在当前任务中明确说"顺便提交"/"完成后提交"等指令时才执行提交。**不**自动暂存到 index、**不**自动推送远程。
 - **禁止事项**：未经允许不提交 / 推送代码、不启动服务、不编造不存在的库或 API。
 - **类型规范**：若引入 TypeScript 子项目，严格类型定义，避免 `any`。
+
+---
+
+## 十三、前后端对齐检查清单
+
+> 本节基于第 3.5 阶段（前端开发）完成后的实际修复经验总结，记录了 5 个前后端不一致问题及其修复模式。
+
+### 13.1 已知对齐问题与修复模式
+
+#### 问题 1：容器网络 vs 宿主机网络的环境变量
+
+**症状**：后端容器启动后报 `connection to server at "localhost", port 5432 failed`
+
+**根因**：`.env` 中的连接 URL 使用 `localhost`，在容器内指向自身而非其他服务容器。
+
+**修复模式**：
+- `.env` 保持 `localhost`（供宿主机脚本使用）
+- `docker-compose.yml` 的 `app.environment` 中显式覆盖为服务名：
+  ```yaml
+  environment:
+    POSTGRES_URL: postgresql://postgres:postgres@postgres:5432/agent_memory
+    REDIS_URL: redis://redis:6379/0
+    MILVUS_URI: http://milvus:19530
+  ```
+
+**检查点**：任何新增的外部服务连接配置都需要在 compose 中覆盖。
+
+---
+
+#### 问题 2：Pydantic Schema 必填字段 vs 路由层覆盖
+
+**症状**：前端创建会话时发送空对象 `{}`，后端返回 422 `user_id field required`
+
+**根因**：`SessionCreate` schema 定义 `user_id: UUID` 为必填，但路由层会从 JWT token 覆盖该值，客户端无需传递。
+
+**修复模式**：
+- 将路由层会覆盖的字段改为可选：
+  ```python
+  class SessionCreate(BaseModel):
+      user_id: UUID | None = None  # 路由层会从 JWT 覆盖
+      title: str | None = None
+  ```
+
+**检查点**：所有使用 `Depends(get_current_user)` 的 POST/PUT 接口，检查请求体 schema 是否包含 `user_id` 必填字段。
+
+---
+
+#### 问题 3：前后端字段名不一致
+
+**症状**：前端访问 `session.session_id` 得到 `undefined`，路由跳转到 `/chat/undefined`
+
+**根因**：
+- 后端 `SessionResponse` 返回 `{"id": "...", ...}`
+- 前端 `Session` 类型期望 `{"session_id": "...", ...}`
+
+**修复模式**：
+- 使用 Pydantic 的 `Field` 配置别名映射：
+  ```python
+  class SessionResponse(BaseModel):
+      model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+      
+      session_id: UUID = Field(alias="id", serialization_alias="session_id")
+      # alias="id" → 从数据库 Row 读取时用 id 列名
+      # serialization_alias="session_id" → 序列化为 JSON 时用 session_id 字段名
+  ```
+
+**检查点**：
+1. 所有返回资源 ID 的 schema，统一使用 `<resource>_id` 命名（如 `session_id` / `memory_id` / `user_id`）
+2. 前端类型定义与后端 schema 的字段名必须一致
+3. 新增接口时，先用 curl 验证返回 JSON 格式，再对接前端
+
+---
+
+#### 问题 4：bcrypt 版本兼容性
+
+**症状**：后端启动时报 `ValueError: password cannot be longer than 72 bytes`
+
+**根因**：bcrypt 5.0.0 与 passlib 1.7.4 的初始化检测不兼容。
+
+**修复模式**：
+- 在 `requirements.txt` 中显式固定 bcrypt 版本：
+  ```
+  bcrypt==4.0.1
+  ```
+
+**检查点**：密码相关依赖升级时，需要测试登录接口是否正常。
+
+---
+
+#### 问题 5：数据库 Schema vs ORM 模型不同步
+
+**症状**：登录接口报 `KeyError: 'password_hash'`
+
+**根因**：
+- 迁移 SQL 已在数据库中添加 `password_hash` / `is_admin` / `updated_at` 列
+- SQLAlchemy 的 `Table` 定义未同步更新
+
+**修复模式**：
+- 迁移 SQL 新增列后，必须同步更新 `app/modules/<domain>/models.py` 中的 `Table` 定义
+- 使用 `from_attributes=True` 的 Pydantic schema 会从 Row 对象读取字段，缺失字段会导致 KeyError
+
+**检查点**：
+1. 每次修改迁移 SQL 后，检查对应的 `models.py` 是否同步
+2. 启动后测试相关接口，确认字段映射正确
+
+---
+
+### 13.2 前后端联调检查清单
+
+在前后端集成时，按以下顺序检查：
+
+1. **环境变量对齐**
+   - [ ] `.env` 中的 `localhost` 已在 `docker-compose.yml` 中覆盖为服务名
+   - [ ] 前端 API base URL 配置正确（开发模式 proxy / 生产模式 nginx）
+
+2. **认证流程**
+   - [ ] 登录接口返回完整 token 信息（`access_token` / `user_id` / `username` / `is_admin`）
+   - [ ] 前端正确存储 token 到 localStorage
+   - [ ] 受保护接口的请求 Header 包含 `Authorization: Bearer <token>`
+
+3. **Schema 对齐**
+   - [ ] 后端 Pydantic schema 的字段名与前端 TypeScript 类型一致
+   - [ ] 路由层会覆盖的字段（如 `user_id`）在 schema 中标记为可选
+   - [ ] 使用 curl 测试接口，验证返回 JSON 格式
+
+4. **数据库同步**
+   - [ ] 迁移 SQL 与 SQLAlchemy `Table` 定义同步
+   - [ ] 新增字段在 Pydantic schema 中有对应定义
+
+5. **依赖版本**
+   - [ ] `bcrypt==4.0.1` 已固定
+   - [ ] 其他关键依赖版本已在 `requirements.txt` 中锁定
+
+---
+
+### 13.3 常见错误排查
+
+| 错误信息 | 可能原因 | 排查步骤 |
+|---|---|---|
+| `connection to server at "localhost" failed` | 容器内连接配置错误 | 检查 `docker-compose.yml` 的 `environment` 是否覆盖为服务名 |
+| `422 Unprocessable Entity` | 请求体缺少必填字段 | 检查 Pydantic schema 定义，确认路由层覆盖的字段是否标记为可选 |
+| `KeyError: 'field_name'` | ORM 模型与数据库 schema 不同步 | 检查 `models.py` 的 `Table` 定义是否包含该字段 |
+| `ValueError: password cannot be longer than 72 bytes` | bcrypt 版本不兼容 | 固定 `bcrypt==4.0.1` |
+| 前端路由跳转到 `/xxx/undefined` | 后端返回字段名与前端期望不一致 | 用 curl 验证后端返回 JSON，检查字段名映射 |
+
+
+## 十四 后续优化方向（可选）
+### 功能增强：
+知识图谱（长期记忆结构化）
+多模态记忆（图片 / 音频 / 视频）
+联邦学习（多用户知识共享）
+记忆推荐（主动提醒相关历史）
+### 性能优化：
+向量索引升级（HNSW / GPU 加速）
+分布式部署（Milvus 集群 / PG 主从）
+CDN 加速（前端静态资源）
+查询缓存（Redis 缓存检索结果）

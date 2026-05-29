@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from sqlalchemy import (
+    Boolean,
     Column,
     DateTime,
     ForeignKey,
@@ -29,5 +30,7 @@ memories = Table(
     Column("entities", ARRAY(Text), nullable=False, server_default="{}"),
     Column("topics", ARRAY(Text), nullable=False, server_default="{}"),
     Column("importance_score", Float, nullable=False, server_default="0.5"),
+    Column("is_archived", Boolean, nullable=False, server_default="false"),
+    Column("is_pinned", Boolean, nullable=False, server_default="false"),
     Column("created_at", DateTime, nullable=False, server_default=func.now()),
 )

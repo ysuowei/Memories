@@ -10,15 +10,26 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.shared import config, database, db, http_client, migrations, milvus
+from app.shared.logging_config import setup_logging
+from app.shared.middleware import request_logging_middleware
+from app.shared.exceptions import (
+    AppError,
+    app_error_handler,
+    generic_exception_handler,
+    http_exception_handler,
+    validation_exception_handler,
+)
 from app.modules.session.router import router as session_router
 from app.modules.chat.router import router as chat_router
 from app.modules.memory.router import router as memory_router
 from app.modules.auth.router import router as auth_router
 from app.modules.admin.router import router as admin_router
 
-logging.basicConfig(level=logging.INFO)
+setup_logging()
 logger = logging.getLogger(__name__)
 
 
@@ -56,6 +67,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# ── 中间件 ────────────────────────────────────────────────
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -63,6 +75,13 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.middleware("http")(request_logging_middleware)
+
+# ── 全局异常处理器（任务 4.3.1）──────────────────────
+app.add_exception_handler(AppError, app_error_handler)
+app.add_exception_handler(StarletteHTTPException, http_exception_handler)
+app.add_exception_handler(RequestValidationError, validation_exception_handler)
+app.add_exception_handler(Exception, generic_exception_handler)
 
 
 app.include_router(session_router, prefix="/sessions", tags=["session"])

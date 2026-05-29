@@ -200,6 +200,7 @@ def list_memories(user_id: UUID, query: MemoryListQuery) -> MemoryListResponse:
         end_date=query.end_date,
         min_importance=query.min_importance,
         keyword=query.keyword,
+        is_archived=query.is_archived,
         limit=query.limit,
         offset=query.offset,
     )

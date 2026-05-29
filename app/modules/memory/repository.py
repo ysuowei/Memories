@@ -18,13 +18,12 @@ from uuid import UUID
 from sqlalchemy import delete, func, select, update
 
 from app.shared import db
-from app.shared.milvus import get_collection
+from app.shared.milvus import ensure_collection, SEARCH_PARAMS
 from app.modules.memory.models import memories
 from app.modules.session.models import sessions
 
 logger = logging.getLogger(__name__)
 
-_VECTOR_SEARCH_PARAMS = {"metric_type": "COSINE", "params": {"nprobe": 16}}
 _VECTOR_OUTPUT_FIELDS = ["id", "user_id", "session_id", "importance_score"]
 
 
@@ -80,7 +79,7 @@ def insert_vector(
     importance_score: float,
 ) -> None:
     try:
-        collection = get_collection()
+        collection = ensure_collection()
         collection.insert(
             [
                 [str(memory_id)],
@@ -144,7 +143,7 @@ def search_vectors(
     expr 强制按 user_id 过滤；session_id 非空时再 AND，对应跨/同会话两种检索语义。
     distance 是 COSINE distance（越小越相关），由调用方决定是否换算成相似度。
     """
-    collection = get_collection()
+    collection = ensure_collection()
     expr_parts = [f'user_id == "{str(user_id)}"']
     if session_id is not None:
         expr_parts.append(f'session_id == "{str(session_id)}"')
@@ -154,7 +153,7 @@ def search_vectors(
         result = collection.search(
             data=[query_vector],
             anns_field="vector",
-            param=_VECTOR_SEARCH_PARAMS,
+            param=SEARCH_PARAMS,
             limit=top_n,
             expr=expr,
             output_fields=_VECTOR_OUTPUT_FIELDS,
@@ -202,6 +201,7 @@ def list_by_user(
     end_date: datetime | None = None,
     min_importance: float | None = None,
     keyword: str | None = None,
+    is_archived: bool | None = None,
     limit: int = 20,
     offset: int = 0,
 ) -> tuple[int, list[dict[str, Any]]]:
@@ -214,6 +214,7 @@ def list_by_user(
         end_date: 时间范围终点（可选）
         min_importance: 最低重要性（可选）
         keyword: 关键词搜索（可选，ILIKE）
+        is_archived: 归档过滤（None=默认过滤已归档, True=仅已归档, False=未归档）
         limit: 分页大小
         offset: 分页偏移
 
@@ -238,6 +239,10 @@ def list_by_user(
             (memories.c.user_query.ilike(keyword_pattern)) |
             (memories.c.ai_response.ilike(keyword_pattern))
         )
+    if is_archived is not None:
+        conditions.append(memories.c.is_archived == is_archived)
+    else:
+        conditions.append(memories.c.is_archived == False)
 
     with engine.connect() as conn:
         # 查询总数
@@ -281,14 +286,14 @@ def update_by_id(
     values = {}
     if importance_score is not None:
         values["importance_score"] = importance_score
-    # is_pinned 当前数据库表中无此字段，暂时通过调整 importance_score 实现
-    # TODO: 后续可在 migrations 中添加 is_pinned 列
-    if is_pinned is not None and is_pinned:
-        # 人工标记重要 +0.5（与 service.score_importance 逻辑一致）
-        current = get_by_id(memory_id, user_id)
-        if current is None:
-            return None
-        values["importance_score"] = min(1.0, float(current["importance_score"]) + 0.5)
+    if is_pinned is not None:
+        values["is_pinned"] = is_pinned
+        # is_pinned=true 且未显式修改 importance_score 时，自动 +0.5
+        if is_pinned and importance_score is None:
+            current = get_by_id(memory_id, user_id)
+            if current is None:
+                return None
+            values["importance_score"] = min(1.0, float(current["importance_score"]) + 0.5)
 
     if not values:
         return get_by_id(memory_id, user_id)
@@ -336,7 +341,7 @@ def delete_vector(memory_id: UUID) -> None:
         memory_id: 记忆 ID
     """
     try:
-        collection = get_collection()
+        collection = ensure_collection()
         collection.delete(expr=f'id == "{str(memory_id)}"')
     except Exception as exc:  # noqa: BLE001
         logger.warning("milvus delete failed for memory_id=%s: %s", memory_id, exc)

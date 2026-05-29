@@ -85,11 +85,17 @@ LLM_TIMEOUT_SECONDS: float = _float("LLM_TIMEOUT_SECONDS", 60.0)
 LLM_STREAM_ENABLED: bool = _bool("LLM_STREAM_ENABLED", True)
 LLM_MAX_TOKENS: int = _int("LLM_MAX_TOKENS", 2048)
 LLM_TEMPERATURE: float = _float("LLM_TEMPERATURE", 0.7)
+LLM_CONTEXT_WINDOW: int = _int("LLM_CONTEXT_WINDOW", 32768)  # Qwen2.5-7B 上下文窗口
 
 # ── 高级检索过滤 ──────────────────────────────────────────
 RETRIEVAL_TIME_DECAY_DAYS: int = _int("RETRIEVAL_TIME_DECAY_DAYS", 365)
 RETRIEVAL_OLD_MEMORY_THRESHOLD: float = _float("RETRIEVAL_OLD_MEMORY_THRESHOLD", 0.85)
 RETRIEVAL_DEDUP_THRESHOLD: float = _float("RETRIEVAL_DEDUP_THRESHOLD", 0.9)
+
+# ── JWT 认证（任务 3.3.1）─────────────────────────────────
+# ── 日志（任务 4.3.2）─────────────────────────────────────
+LOG_LEVEL: str = os.getenv("LOG_LEVEL", "INFO")
+LOG_FORMAT: str = os.getenv("LOG_FORMAT", "console")  # "console" | "json"
 
 # ── JWT 认证（任务 3.3.1）─────────────────────────────────
 JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "dev-secret-key-change-in-production")

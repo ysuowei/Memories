@@ -1,9 +1,11 @@
 import React, { useEffect } from 'react';
-import { List, Button, Card, Empty, Spin, message } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import { List, Button, Card, Empty, Spin, message, Typography } from 'antd';
+import { PlusOutlined, ClockCircleOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { useSessionStore } from '@/stores/sessionStore';
 import './index.css';
+
+const { Text } = Typography;
 
 export const Sessions: React.FC = () => {
   const navigate = useNavigate();
@@ -25,6 +27,21 @@ export const Sessions: React.FC = () => {
 
   const handleSessionClick = (sessionId: string) => {
     navigate(`/chat/${sessionId}`);
+  };
+
+  const formatTime = (dateString: string) => {
+    const date = new Date(dateString);
+    const now = new Date();
+    const diff = now.getTime() - date.getTime();
+    const minutes = Math.floor(diff / 60000);
+    const hours = Math.floor(diff / 3600000);
+    const days = Math.floor(diff / 86400000);
+
+    if (minutes < 1) return '刚刚';
+    if (minutes < 60) return `${minutes} 分钟前`;
+    if (hours < 24) return `${hours} 小时前`;
+    if (days < 7) return `${days} 天前`;
+    return date.toLocaleDateString('zh-CN');
   };
 
   return (
@@ -58,8 +75,20 @@ export const Sessions: React.FC = () => {
                 className="session-item"
               >
                 <List.Item.Meta
-                  title={`会话 ${session.session_id.slice(0, 8)}`}
-                  description={`创建时间: ${new Date(session.created_at).toLocaleString('zh-CN')}`}
+                  title={
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span>{session.metadata?.title || `会话 ${session.session_id.slice(0, 8)}`}</span>
+                      <Text type="secondary" style={{ fontSize: '12px' }}>
+                        <ClockCircleOutlined style={{ marginRight: '4px' }} />
+                        {formatTime(session.updated_at)}
+                      </Text>
+                    </div>
+                  }
+                  description={
+                    <Text type="secondary" style={{ fontSize: '12px' }}>
+                      创建于 {new Date(session.created_at).toLocaleString('zh-CN')}
+                    </Text>
+                  }
                 />
               </List.Item>
             )}
