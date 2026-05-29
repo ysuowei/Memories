@@ -1,10 +1,11 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { message } from 'antd';
+import { EventSourceMessage } from '@microsoft/fetch-event-source';
 import { useSessionStore } from '@/stores/sessionStore';
-import { getChatStreamUrl } from '@/api/chat';
+import { getChatStreamConfig, ChatStreamConfig } from '@/api/chat';
 import { useSSE } from '@/hooks/useSSE';
-import { Message, SSEMessage } from '@/types/api';
+import { Message } from '@/types/api';
 
 export const useChatSession = (sessionId: string | undefined) => {
   const navigate = useNavigate();
@@ -16,46 +17,65 @@ export const useChatSession = (sessionId: string | undefined) => {
   const [isStreaming, setIsStreaming] = useState(false);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(sessionId || null);
   const [sseError, setSseError] = useState<string | null>(null);
-  const [sseUrl, setSseUrl] = useState<string | null>(null);
+  const [sseConfig, setSseConfig] = useState<ChatStreamConfig | null>(null);
   const [isCreatingSession, setIsCreatingSession] = useState(false);
 
   const lastUserMessageRef = useRef<string>('');
+  const metaInfoRef = useRef<{ memory_id?: string; turn_id?: number }>({});
 
-  // SSE 消息处理
-  const handleSSEMessage = (data: SSEMessage) => {
-    if (data.type === 'token') {
-      setCurrentAIMessage(prev => prev + data.content);
-      setSseError(null);
-    } else if (data.type === 'done') {
-      setMessages(prev => [
-        ...prev,
-        {
-          id: data.memory_id,
-          role: 'assistant',
-          content: currentAIMessage,
-          timestamp: new Date().toISOString()
-        }
-      ]);
-      setCurrentAIMessage('');
-      setIsStreaming(false);
-      setSseUrl(null);
-      setSseError(null);
-    } else if (data.type === 'error') {
-      message.error(data.message || '对话出错');
-      setIsStreaming(false);
-      setCurrentAIMessage('');
-      setSseUrl(null);
-      setSseError(data.message || '对话出错');
+  // SSE 消息处理（对齐后端 event: delta/meta/done/error 格式）
+  const handleSSEMessage = (event: EventSourceMessage) => {
+    const eventType = event.event || 'message';
+
+    try {
+      const data = JSON.parse(event.data);
+
+      if (eventType === 'delta') {
+        setCurrentAIMessage(prev => prev + data.text);
+        setSseError(null);
+      } else if (eventType === 'meta') {
+        // 存储 meta 信息（memory_id / turn_id / retrieved_memory_ids）
+        metaInfoRef.current = {
+          memory_id: data.memory_id,
+          turn_id: data.turn_id
+        };
+        console.log('Meta:', data);
+      } else if (eventType === 'done') {
+        setMessages(prev => [
+          ...prev,
+          {
+            id: metaInfoRef.current.memory_id || Date.now().toString(),
+            role: 'assistant',
+            content: currentAIMessage,
+            timestamp: new Date().toISOString()
+          }
+        ]);
+        setCurrentAIMessage('');
+        setIsStreaming(false);
+        setSseConfig(null);
+        setSseError(null);
+        metaInfoRef.current = {};
+      } else if (eventType === 'error') {
+        message.error(data.message || '对话出错');
+        setIsStreaming(false);
+        setCurrentAIMessage('');
+        setSseConfig(null);
+        setSseError(data.message || '对话出错');
+        metaInfoRef.current = {};
+      }
+    } catch (error) {
+      console.error('解析 SSE 消息失败:', error);
     }
   };
 
-  const { connect, disconnect } = useSSE(sseUrl, {
+  const { connect, disconnect } = useSSE(sseConfig?.url || null, {
+    body: sseConfig?.body,
     onMessage: handleSSEMessage,
     onError: (error) => {
       console.error('SSE 错误:', error);
       setIsStreaming(false);
       setCurrentAIMessage('');
-      setSseUrl(null);
+      setSseConfig(null);
       setSseError('连接中断，请重试');
     },
     onOpen: () => {
@@ -73,13 +93,13 @@ export const useChatSession = (sessionId: string | undefined) => {
 
   // 启动 SSE 连接
   useEffect(() => {
-    if (sseUrl) {
+    if (sseConfig) {
       connect();
     }
     return () => {
       disconnect();
     };
-  }, [sseUrl, connect, disconnect]);
+  }, [sseConfig, connect, disconnect]);
 
   const handleSend = async () => {
     if (!inputValue.trim() || isCreatingSession) return;
@@ -106,8 +126,8 @@ export const useChatSession = (sessionId: string | undefined) => {
         navigate(`/chat/${newSessionId}`, { replace: true });
 
         // 创建成功后发送消息
-        const url = getChatStreamUrl(newSessionId, userMessage.content);
-        setSseUrl(url);
+        const config = getChatStreamConfig(newSessionId, userMessage.content);
+        setSseConfig(config);
       } catch (error) {
         message.error('创建会话失败');
         // 移除已显示的用户消息
@@ -117,16 +137,16 @@ export const useChatSession = (sessionId: string | undefined) => {
       }
     } else {
       // 已有会话，直接发送
-      const url = getChatStreamUrl(currentSessionId, userMessage.content);
-      setSseUrl(url);
+      const config = getChatStreamConfig(currentSessionId, userMessage.content);
+      setSseConfig(config);
     }
   };
 
   const handleRetry = () => {
     if (lastUserMessageRef.current && currentSessionId) {
       setSseError(null);
-      const url = getChatStreamUrl(currentSessionId, lastUserMessageRef.current);
-      setSseUrl(url);
+      const config = getChatStreamConfig(currentSessionId, lastUserMessageRef.current);
+      setSseConfig(config);
     }
   };
 

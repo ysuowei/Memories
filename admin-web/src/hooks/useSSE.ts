@@ -1,17 +1,17 @@
 import { useEffect, useRef, useCallback } from 'react';
-import { fetchEventSource } from '@microsoft/fetch-event-source';
+import { fetchEventSource, EventSourceMessage } from '@microsoft/fetch-event-source';
 import { getToken } from '@/utils/storage';
-import { SSEMessage } from '@/types/api';
 
 interface UseSSEOptions {
-  onMessage: (data: SSEMessage) => void;
+  body?: any;  // 请求体（JSON 对象）
+  onMessage: (event: EventSourceMessage) => void;  // 传递原始 event 对象（包含 event 和 data 字段）
   onError?: (error: Error) => void;
   onOpen?: () => void;
   onClose?: () => void;
 }
 
 export const useSSE = (url: string | null, options: UseSSEOptions) => {
-  const { onMessage, onError, onOpen, onClose } = options;
+  const { body, onMessage, onError, onOpen, onClose } = options;
   const abortControllerRef = useRef<AbortController | null>(null);
 
   const connect = useCallback(() => {
@@ -32,17 +32,13 @@ export const useSSE = (url: string | null, options: UseSSEOptions) => {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`
       },
+      body: body ? JSON.stringify(body) : undefined,  // 发送 JSON body
       signal: abortControllerRef.current.signal,
       onopen: async () => {
         onOpen?.();
       },
       onmessage: (event) => {
-        try {
-          const data = JSON.parse(event.data) as SSEMessage;
-          onMessage(data);
-        } catch (error) {
-          console.error('解析 SSE 消息失败:', error);
-        }
+        onMessage(event);  // 传递原始 event（包含 event 和 data 字段）
       },
       onerror: (error) => {
         onError?.(error as Error);
@@ -52,7 +48,7 @@ export const useSSE = (url: string | null, options: UseSSEOptions) => {
         onClose?.();
       }
     });
-  }, [url, onMessage, onError, onOpen, onClose]);
+  }, [url, body, onMessage, onError, onOpen, onClose]);
 
   // 断开连接
   const disconnect = useCallback(() => {

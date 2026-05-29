@@ -24,48 +24,52 @@ export interface CreateSessionRequest {
   metadata?: Record<string, any>;
 }
 
-// 对话相关
+// 对话相关（对齐后端 chat/schemas.py）
 export interface ChatRequest {
-  session_id: string;
-  user_query: string;
+  session_id?: string;  // 后端 UUID | None，前端传 string 或不传
+  message: string;      // 对齐后端必填字段（原 user_query）
   stream?: boolean;
 }
 
 export interface ChatResponse {
   session_id: string;
   turn_id: number;
-  user_query: string;
-  ai_response: string;
+  reply: string;                    // 对齐后端字段名（原 ai_response）
   memory_id: string;
-  retrieved_memories: RetrievedMemory[];
+  retrieved_memory_ids: string[];   // 后端只返回 UUID 数组（原 retrieved_memories）
 }
 
-export interface RetrievedMemory {
-  memory_id: string;
-  content: string;
-  relevance_score: number;
-  importance_score: number;
-  timestamp: string;
+// SSE 流式消息类型（对齐后端 chat/router.py SSE 帧格式）
+export interface SSEDeltaMessage {
+  event: 'delta';
+  data: {
+    text: string;
+  };
 }
 
-// SSE 流式消息类型
-export interface SSETokenMessage {
-  type: 'token';
-  content: string;
+export interface SSEMetaMessage {
+  event: 'meta';
+  data: {
+    session_id: string;
+    memory_id: string;
+    turn_id: number;
+    retrieved_memory_ids: string[];
+  };
 }
 
 export interface SSEDoneMessage {
-  type: 'done';
-  memory_id: string;
-  turn_id: number;
+  event: 'done';
+  data: Record<string, never>;  // 空对象
 }
 
 export interface SSEErrorMessage {
-  type: 'error';
-  message: string;
+  event: 'error';
+  data: {
+    message: string;
+  };
 }
 
-export type SSEMessage = SSETokenMessage | SSEDoneMessage | SSEErrorMessage;
+export type SSEMessage = SSEDeltaMessage | SSEMetaMessage | SSEDoneMessage | SSEErrorMessage;
 
 // 记忆相关
 export interface Memory {

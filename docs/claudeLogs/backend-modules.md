@@ -1,0 +1,628 @@
+# 后端模块详解 - AI Agent 高相关记忆系统
+
+> 本文档详细说明后端所有业务域的实现细节
+
+---
+
+## 📁 模块架构
+
+采用 **Vertical Slice / DDD-lite** 风格：每个业务域在 `app/modules/` 下自包含。
+
+```
+app/modules/
+├── auth/                  # 认证域
+├── session/               # 会话域
+├── memory/                # 记忆域
+├── retrieval/             # 检索域（无 HTTP 路由）
+├── chat/                  # 对话域
+└── admin/                 # 管理员域
+```
+
+---
+
+## 🔐 认证域（auth/）
+
+### 模块职责
+
+- 用户登录认证
+- JWT Token 生成与验证
+- 密码哈希存储（bcrypt）
+- 权限控制（普通用户 / 管理员）
+
+### 文件结构
+
+```
+auth/
+├── router.py          # POST /auth/login
+├── schemas.py         # LoginRequest / TokenResponse
+├── security.py        # JWT encode/decode + bcrypt 密码哈希
+└── dependencies.py    # get_current_user / get_current_admin
+```
+
+### 核心实现
+
+#### JWT Token 生成
+
+```python
+# auth/security.py
+def create_access_token(data: dict) -> str:
+    to_encode = data.copy()
+    expire = datetime.utcnow() + timedelta(days=JWT_EXPIRE_DAYS)
+    to_encode.update({"exp": expire})
+    encoded_jwt = jwt.encode(to_encode, JWT_SECRET_KEY, algorithm=JWT_ALGORITHM)
+    return encoded_jwt
+```
+
+#### 依赖注入（用户身份提取）
+
+```python
+# auth/dependencies.py
+async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
+    try:
+        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=[JWT_ALGORITHM])
+        return {
+            "user_id": payload.get("user_id"),
+            "username": payload.get("username"),
+            "is_admin": payload.get("is_admin", False)
+        }
+    except JWTError:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+async def get_current_admin(current_user: dict = Depends(get_current_user)) -> dict:
+    if not current_user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    return current_user
+```
+
+### API 接口
+
+| 路由 | 方法 | 功能 | 认证 |
+|---|---|---|---|
+| `/auth/login` | POST | 用户登录（返回 JWT token） | ❌ |
+
+**请求示例**：
+```json
+POST /auth/login
+{
+  "username": "admin",
+  "password": "admin123"
+}
+```
+
+**响应示例**：
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "token_type": "bearer",
+  "user": {
+    "user_id": "123e4567-e89b-12d3-a456-426614174000",
+    "username": "admin",
+    "is_admin": true
+  }
+}
+```
+
+### 安全设计
+
+- **密码哈希**：bcrypt（成本因子 12）
+- **Token 有效期**：30 天（可配置）
+- **用户隔离**：`user_id` 从 token 提取，不接受请求参数传递
+
+---
+
+## 📝 会话域（session/）
+
+### 模块职责
+
+- 会话生命周期管理（创建 / 查询 / 删除）
+- 会话标题生成
+- 用户数据隔离
+
+### 文件结构
+
+```
+session/
+├── router.py          # CRUD /sessions
+├── models.py          # SQLAlchemy Table 定义
+├── schemas.py         # Pydantic 模型
+├── repository.py      # 数据访问层（PG 操作）
+└── service.py         # 业务逻辑层
+```
+
+### 数据模型
+
+```sql
+CREATE TABLE sessions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title VARCHAR(100),
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_sessions_user_updated ON sessions (user_id, updated_at DESC);
+```
+
+### API 接口
+
+| 路由 | 方法 | 功能 | 认证 |
+|---|---|---|---|
+| `/sessions` | GET | 会话列表（分页） | ✅ |
+| `/sessions` | POST | 创建会话 | ✅ |
+| `/sessions/{id}` | GET | 会话详情 | ✅ |
+| `/sessions/{id}` | DELETE | 删除会话 | ✅ |
+
+**查询参数**：
+- `page`：页码（默认 1）
+- `page_size`：每页数量（默认 20）
+
+**响应示例**：
+```json
+{
+  "items": [
+    {
+      "id": "123e4567-e89b-12d3-a456-426614174000",
+      "user_id": "...",
+      "title": "如何部署项目",
+      "created_at": "2026-05-29T10:00:00Z",
+      "updated_at": "2026-05-29T10:30:00Z"
+    }
+  ],
+  "total": 10,
+  "page": 1,
+  "page_size": 20
+}
+```
+
+### 业务逻辑
+
+- **会话创建**：自动生成 UUID，初始 title 为空（首次对话后由 LLM 生成）
+- **删除级联**：删除会话时自动删除关联的所有记忆（PostgreSQL + Milvus）
+- **数据隔离**：所有查询强制过滤 `WHERE user_id = ?`
+
+---
+
+## 🧠 记忆域（memory/）
+
+### 模块职责
+
+- 记忆存储（PostgreSQL + Milvus 双写）
+- 记忆 CRUD 操作
+- 重要性评分计算
+- 记忆归档与提炼
+- 记忆导出（JSON / CSV）
+
+### 文件结构
+
+```
+memory/
+├── router.py          # CRUD /memories + 导出
+├── models.py          # memories 表定义
+├── schemas.py         # MemoryCreate / MemoryResponse
+├── repository.py      # PG/Milvus 双写 + 向量检索
+├── service.py         # 重要性评分 + 归档 + 提炼
+└── cache.py           # Redis 短期记忆缓存
+```
+
+### 数据模型
+
+```sql
+CREATE TABLE memories (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    session_id UUID NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    turn_id INTEGER NOT NULL,
+    user_query TEXT NOT NULL,
+    ai_response TEXT NOT NULL,
+    summary TEXT,
+    entities TEXT[] DEFAULT '{}',
+    topics TEXT[] DEFAULT '{}',
+    importance_score REAL DEFAULT 0.5,
+    is_archived BOOLEAN DEFAULT FALSE,
+    is_pinned BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_memories_user_session ON memories (user_id, session_id, turn_id);
+CREATE INDEX idx_memories_importance ON memories (importance_score DESC);
+```
+
+### 双写机制
+
+```python
+# memory/repository.py
+async def create(user_id: UUID, session_id: UUID, data: dict) -> dict:
+    # 1. 先写 PostgreSQL（获取 memory_id）
+    memory = await pg_insert(user_id, session_id, data)
+    memory_id = memory["id"]
+    
+    # 2. 生成嵌入向量
+    text = f"{data['user_query']} {data['ai_response']}"
+    embedding = await embeddings.embed(text)
+    
+    # 3. 后写 Milvus（使用同一 memory_id）
+    try:
+        await milvus_insert({
+            "memory_id": str(memory_id),
+            "user_id": str(user_id),
+            "session_id": str(session_id),
+            "embedding": embedding
+        })
+    except Exception as e:
+        logger.error(f"Milvus insert failed: {e}")
+        # 不回滚 PG，最终一致性
+    
+    return memory
+```
+
+### 重要性评分
+
+```python
+# memory/service.py
+def calculate_importance(user_query: str, ai_response: str) -> float:
+    score = 0.5  # 基础分
+    
+    # 关键词触发（+0.1）
+    keywords = ["重要", "关键", "核心", "必须", "注意"]
+    if any(kw in user_query or kw in ai_response for kw in keywords):
+        score += 0.1
+    
+    # 实体数量（+0.05 per entity，最多 +0.2）
+    entities = extract_entities(user_query + ai_response)
+    score += min(len(entities) * 0.05, 0.2)
+    
+    # 情感强度（+0.1）
+    if has_strong_emotion(user_query):
+        score += 0.1
+    
+    return min(score, 1.0)
+```
+
+### API 接口
+
+| 路由 | 方法 | 功能 | 认证 |
+|---|---|---|---|
+| `/memories` | GET | 记忆列表（分页/过滤/搜索） | ✅ |
+| `/memories/{id}` | GET | 记忆详情 | ✅ |
+| `/memories/{id}` | PUT | 更新记忆（importance_score / is_pinned） | ✅ |
+| `/memories/{id}` | DELETE | 删除记忆 | ✅ |
+| `/memories/export` | GET | 导出记忆（JSON/CSV） | ✅ |
+
+**查询参数**：
+- `session_id`：按会话过滤
+- `is_archived`：按归档状态过滤
+- `min_importance`：最低重要性分数
+- `search`：全文搜索（user_query + ai_response）
+- `page` / `page_size`：分页
+
+---
+
+## 🔍 检索域（retrieval/）
+
+### 模块职责
+
+多阶段记忆检索（粗召回 → 精排 → 过滤 → 排序截断）
+
+**注意**：此域无 HTTP 路由，仅对外暴露 `service.py` 的 `retrieve_memories()` 函数。
+
+### 文件结构
+
+```
+retrieval/
+├── pipeline.py        # 多阶段检索流水线
+├── filters.py         # 时间衰减 + 去重 + 冲突解决
+├── schemas.py         # RetrieveQuery / RetrievedMemory
+└── service.py         # 对外唯一入口 retrieve_memories()
+```
+
+### 检索流程（5 个阶段）
+
+```python
+# retrieval/service.py
+async def retrieve_memories(
+    query: str,
+    user_id: UUID,
+    session_id: UUID,
+    top_k: int = 5
+) -> list[RetrievedMemory]:
+    
+    # 阶段 1：Redis 短期缓存（最近 10 轮）
+    recent = await cache.get_recent_memories(user_id, session_id)
+    if recent:
+        return [RetrievedMemory(**m, relevance_score=1.0) for m in recent[:top_k]]
+    
+    # 阶段 2：Milvus 粗召回（向量相似度，top 50）
+    query_embedding = await embeddings.embed(query)
+    candidates = await milvus.search(
+        collection="agent_memories",
+        data=[query_embedding],
+        filter=f"user_id == '{user_id}' && session_id == '{session_id}'",
+        limit=50,
+        metric_type="COSINE"
+    )
+    
+    # 阶段 3：BGE Reranker 精排（交叉编码器，top 10-20）
+    documents = [f"{c['user_query']} {c['ai_response']}" for c in candidates]
+    reranked = await reranker.rerank(query, documents)
+    candidates = [candidates[i] for i in reranked[:20]]
+    
+    # 阶段 4：过滤
+    filtered = filters.apply_all(candidates, query)
+    # - 相似度阈值：score < 0.6 丢弃
+    # - 时间衰减：created_at > 1 年 且 score < 0.85 丢弃
+    # - 去重：内容相似度 > 0.9 只保留最新
+    # - 冲突解决：同问题新旧答案只保留最新
+    # - 归档过滤：is_archived=true 自动过滤
+    
+    # 阶段 5：排序截断（relevance × importance，top k）
+    sorted_memories = sorted(
+        filtered,
+        key=lambda m: m.relevance_score * m.importance_score,
+        reverse=True
+    )
+    return sorted_memories[:top_k]
+```
+
+### 过滤策略详解
+
+#### 时间衰减
+
+```python
+# retrieval/filters.py
+def time_decay_filter(memories: list, threshold: float = 0.85) -> list:
+    now = datetime.utcnow()
+    decay_days = config.RETRIEVAL_TIME_DECAY_DAYS  # 默认 365
+    
+    filtered = []
+    for m in memories:
+        age_days = (now - m.created_at).days
+        if age_days > decay_days and m.relevance_score < threshold:
+            continue  # 丢弃旧且低相关的记忆
+        filtered.append(m)
+    return filtered
+```
+
+#### 去重
+
+```python
+def dedup_filter(memories: list, threshold: float = 0.9) -> list:
+    seen = []
+    for m in memories:
+        is_duplicate = False
+        for s in seen:
+            similarity = cosine_similarity(m.embedding, s.embedding)
+            if similarity > threshold:
+                is_duplicate = True
+                break
+        if not is_duplicate:
+            seen.append(m)
+    return seen
+```
+
+#### 冲突解决
+
+```python
+def conflict_resolution(memories: list, threshold: float = 0.85) -> list:
+    # 同一问题的新旧答案，只保留最新
+    grouped = {}
+    for m in memories:
+        key = m.user_query
+        if key not in grouped:
+            grouped[key] = []
+        grouped[key].append(m)
+    
+    resolved = []
+    for group in grouped.values():
+        if len(group) == 1:
+            resolved.append(group[0])
+        else:
+            # 检查答案相似度
+            if cosine_similarity(group[0].embedding, group[1].embedding) > threshold:
+                resolved.append(max(group, key=lambda x: x.created_at))  # 保留最新
+            else:
+                resolved.extend(group)  # 答案不同，都保留
+    return resolved
+```
+
+---
+
+## 💬 对话域（chat/）
+
+### 模块职责
+
+- 对话处理（流式 SSE / 非流式 JSON）
+- RAG 链路编排（检索 → 构建 Prompt → LLM 生成 → 回写记忆）
+- Prompt 模板管理
+
+### 文件结构
+
+```
+chat/
+├── router.py          # POST /chat
+├── schemas.py         # ChatRequest / ChatResponse
+├── chain.py           # RAG 四步纯函数管道
+└── service.py         # chat_sync / chat_stream
+```
+
+### RAG 链路（四步管道）
+
+```python
+# chat/chain.py
+
+# 步骤 1：检索相关记忆
+async def retrieve_step(query: str, user_id: UUID, session_id: UUID) -> list:
+    return await retrieval.retrieve_memories(query, user_id, session_id, top_k=5)
+
+# 步骤 2：构建 Prompt
+def build_step(query: str, memories: list) -> list[dict]:
+    messages = [{"role": "system", "content": SYSTEM_PROMPT}]
+    
+    # 注入相关记忆
+    if memories:
+        memory_text = "\n\n".join([
+            f"[历史记忆 {i+1}]\n用户: {m.user_query}\nAI: {m.ai_response}"
+            for i, m in enumerate(memories)
+        ])
+        messages.append({"role": "system", "content": f"相关历史记忆：\n{memory_text}"})
+    
+    # 当前问题
+    messages.append({"role": "user", "content": query})
+    return messages
+
+# 步骤 3：LLM 生成（流式）
+async def generate_step_stream(messages: list) -> AsyncIterator[str]:
+    async for chunk in llm.chat_stream(messages):
+        yield chunk
+
+# 步骤 4：回写记忆
+async def writeback_step(
+    user_id: UUID,
+    session_id: UUID,
+    turn_id: int,
+    user_query: str,
+    ai_response: str
+) -> dict:
+    importance = calculate_importance(user_query, ai_response)
+    return await memory.save_memory(
+        user_id=user_id,
+        session_id=session_id,
+        turn_id=turn_id,
+        user_query=user_query,
+        ai_response=ai_response,
+        importance_score=importance
+    )
+```
+
+### SSE 流式响应
+
+```python
+# chat/service.py
+async def chat_stream(
+    session_id: UUID,
+    message: str,
+    user_id: UUID
+) -> AsyncIterator[str]:
+    # 步骤 1-2：检索 + 构建 Prompt
+    memories = await chain.retrieve_step(message, user_id, session_id)
+    messages = chain.build_step(message, memories)
+    
+    # 步骤 3：流式生成
+    ai_response = ""
+    async for chunk in chain.generate_step_stream(messages):
+        ai_response += chunk
+        yield f"event: delta\ndata: {json.dumps({'text': chunk})}\n\n"
+    
+    # 步骤 4：回写记忆
+    turn_id = await get_next_turn_id(session_id)
+    memory = await chain.writeback_step(
+        user_id, session_id, turn_id, message, ai_response
+    )
+    
+    # 发送元数据
+    yield f"event: meta\ndata: {json.dumps({
+        'session_id': str(session_id),
+        'memory_id': str(memory['id']),
+        'turn_id': turn_id,
+        'retrieved_memory_ids': [str(m.id) for m in memories]
+    })}\n\n"
+    
+    # 发送完成信号
+    yield f"event: done\ndata: {{}}\n\n"
+```
+
+### API 接口
+
+| 路由 | 方法 | 功能 | 认证 |
+|---|---|---|---|
+| `/chat` | POST | 对话（流式 SSE / 非流式 JSON） | ✅ |
+
+**请求示例**：
+```json
+POST /chat
+{
+  "session_id": "123e4567-e89b-12d3-a456-426614174000",
+  "message": "如何部署项目？",
+  "stream": true
+}
+```
+
+**SSE 响应示例**：
+```
+event: delta
+data: {"text":"部"}
+
+event: delta
+data: {"text":"署"}
+
+event: meta
+data: {"session_id":"...","memory_id":"...","turn_id":1,"retrieved_memory_ids":[]}
+
+event: done
+data: {}
+```
+
+---
+
+## 👨‍💼 管理员域（admin/）
+
+### 模块职责
+
+- 用户管理（创建 / 删除 / 列表）
+- 系统统计（用户数 / 会话数 / 记忆数）
+- 全局记忆查询（跨用户）
+- 归档与提炼（手动触发）
+
+### 文件结构
+
+```
+admin/
+├── router.py          # 管理员接口
+└── schemas.py         # UserResponse / ArchiveResponse
+```
+
+### API 接口
+
+| 路由 | 方法 | 功能 | 认证 |
+|---|---|---|---|
+| `/admin/users` | GET | 用户列表 | 🔐 Admin |
+| `/admin/users` | POST | 创建用户 | 🔐 Admin |
+| `/admin/users/{id}` | DELETE | 删除用户 | 🔐 Admin |
+| `/admin/stats` | GET | 系统统计 | 🔐 Admin |
+| `/admin/memories` | GET | 全局记忆查询 | 🔐 Admin |
+| `/admin/archive` | POST | 归档低重要性记忆 | 🔐 Admin |
+| `/admin/refine` | POST | 提炼合并记忆 | 🔐 Admin |
+
+### 权限控制
+
+```python
+# admin/router.py
+@router.get("/users")
+async def list_users(current_user: dict = Depends(get_current_admin)):
+    # get_current_admin 已检查 is_admin == True
+    return await user_service.list_all()
+```
+
+---
+
+## 🔗 模块间依赖关系
+
+```
+chat → retrieval → memory
+  ↓        ↓          ↓
+session  cache    embeddings
+  ↓                   ↓
+auth              milvus + postgres
+```
+
+**依赖原则**：
+- 所有模块依赖 `shared/` 基础设施
+- `retrieval` 不依赖 `chat`（单向依赖）
+- `auth` 不依赖任何业务域（最底层）
+
+---
+
+## 📚 相关文档
+
+- [数据模型与数据流](data-models-and-flow.md) - PostgreSQL/Milvus/Redis 详细结构
+- [前端架构](frontend-architecture.md) - 前端如何调用这些 API
+- [部署运维指南](deployment-guide.md) - 如何启动后端服务
