@@ -40,7 +40,6 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
       icon: <DatabaseOutlined />,
       label: '记忆管理',
       onClick: () => navigate('/memories'),
-      disabled: true // 暂未实现
     }
   ];
 

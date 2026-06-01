@@ -9,6 +9,7 @@ import { Layout } from '@/components/Layout';
 import { Login } from '@/pages/Login';
 import { Sessions } from '@/pages/Sessions';
 import { Chat } from '@/pages/Chat';
+import { Memories } from '@/pages/Memories';
 
 const App: React.FC = () => {
   const { initFromStorage } = useAuthStore();
@@ -44,6 +45,9 @@ const App: React.FC = () => {
 
                       {/* 对话窗口（无会话 ID，自动创建） */}
                       <Route path="/chat" element={<Chat />} />
+
+                      {/* 记忆管理 */}
+                      <Route path="/memories" element={<Memories />} />
                     </Routes>
                   </Layout>
                 </ProtectedRoute>

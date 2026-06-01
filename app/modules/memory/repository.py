@@ -467,3 +467,142 @@ def get_session_memories(session_id: UUID) -> list[dict[str, Any]]:
             .order_by(memories.c.turn_id)
         ).all()
     return [dict(r._mapping) for r in rows]
+
+
+# ── 批量操作 ──────────────────────────────────────────────
+
+def batch_archive(memory_ids: list[UUID], user_id: UUID) -> int:
+    """批量归档记忆，返回成功数量。"""
+    if not memory_ids:
+        return 0
+    engine = db.get_engine()
+    with engine.begin() as conn:
+        result = conn.execute(
+            update(memories)
+            .where(memories.c.id.in_(memory_ids))
+            .where(memories.c.user_id == user_id)
+            .where(memories.c.is_archived == False)  # noqa: E712
+            .values(is_archived=True)
+        )
+    return result.rowcount
+
+
+def batch_delete(memory_ids: list[UUID], user_id: UUID) -> tuple[int, list[UUID]]:
+    """批量删除记忆（PG + Milvus），返回 (成功数, 失败ID列表)。"""
+    if not memory_ids:
+        return 0, []
+
+    engine = db.get_engine()
+    with engine.begin() as conn:
+        # 先验证所有权，获取属于该用户的 ID
+        rows = conn.execute(
+            select(memories.c.id, memories.c.session_id)
+            .where(memories.c.id.in_(memory_ids))
+            .where(memories.c.user_id == user_id)
+        ).all()
+        owned_ids = [r[0] for r in rows]
+        session_ids = {r[1] for r in rows}
+
+        if not owned_ids:
+            return 0, list(memory_ids)
+
+        # 删除 PG
+        conn.execute(
+            delete(memories).where(memories.c.id.in_(owned_ids))
+        )
+
+    # 删除 Milvus 向量
+    for mid in owned_ids:
+        try:
+            delete_vector(mid)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("batch delete vector %s failed: %s", mid, exc)
+
+    # 清除相关 session 缓存
+    from app.modules.memory import cache
+    for sid in session_ids:
+        cache.clear_recent(sid)
+
+    failed = [mid for mid in memory_ids if mid not in owned_ids]
+    return len(owned_ids), failed
+
+
+# ── 知识图谱数据 ──────────────────────────────────────────
+
+def get_entities_topics_for_graph(
+    user_id: UUID, *, limit: int = 200, min_importance: float = 0.3
+) -> list[dict[str, Any]]:
+    """获取用户记忆的 entities/topics 数据（用于构建知识图谱）。"""
+    engine = db.get_engine()
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(memories.c.id, memories.c.entities, memories.c.topics)
+            .where(memories.c.user_id == user_id)
+            .where(memories.c.is_archived == False)  # noqa: E712
+            .where(memories.c.importance_score >= min_importance)
+            .order_by(memories.c.importance_score.desc())
+            .limit(limit)
+        ).all()
+    return [dict(r._mapping) for r in rows]
+
+
+# ── 清理配置 ──────────────────────────────────────────────
+
+def get_cleanup_config(user_id: UUID) -> dict[str, Any] | None:
+    """获取用户的清理配置。"""
+    engine = db.get_engine()
+    with engine.connect() as conn:
+        from sqlalchemy import text
+        row = conn.execute(
+            text("SELECT * FROM user_memory_config WHERE user_id = :uid"),
+            {"uid": user_id},
+        ).first()
+    return dict(row._mapping) if row else None
+
+
+def upsert_cleanup_config(
+    user_id: UUID, *, auto_archive_enabled: bool | None = None,
+    importance_threshold: float | None = None, age_days: int | None = None,
+) -> dict[str, Any]:
+    """创建或更新用户清理配置。"""
+    from sqlalchemy import text
+    engine = db.get_engine()
+    with engine.begin() as conn:
+        existing = conn.execute(
+            text("SELECT * FROM user_memory_config WHERE user_id = :uid"),
+            {"uid": user_id},
+        ).first()
+
+        if existing is None:
+            conn.execute(text(
+                "INSERT INTO user_memory_config (user_id, auto_archive_enabled, importance_threshold, age_days) "
+                "VALUES (:uid, :enabled, :threshold, :days)"
+            ), {
+                "uid": user_id,
+                "enabled": auto_archive_enabled if auto_archive_enabled is not None else False,
+                "threshold": importance_threshold if importance_threshold is not None else 0.3,
+                "days": age_days if age_days is not None else 365,
+            })
+        else:
+            updates = []
+            params: dict[str, Any] = {"uid": user_id}
+            if auto_archive_enabled is not None:
+                updates.append("auto_archive_enabled = :enabled")
+                params["enabled"] = auto_archive_enabled
+            if importance_threshold is not None:
+                updates.append("importance_threshold = :threshold")
+                params["threshold"] = importance_threshold
+            if age_days is not None:
+                updates.append("age_days = :days")
+                params["days"] = age_days
+            if updates:
+                updates.append("updated_at = now()")
+                conn.execute(text(
+                    f"UPDATE user_memory_config SET {', '.join(updates)} WHERE user_id = :uid"
+                ), params)
+
+        row = conn.execute(
+            text("SELECT * FROM user_memory_config WHERE user_id = :uid"),
+            {"uid": user_id},
+        ).first()
+    return dict(row._mapping)

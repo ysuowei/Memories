@@ -18,12 +18,24 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from app.modules.memory import cache, repository
+from app.modules.memory.extraction import extract as extract_entities_and_topics
 from app.modules.memory.schemas import (
+    BatchOperationResponse,
+    CleanupConfigResponse,
+    CleanupConfigUpdate,
+    GraphEdge,
+    GraphNode,
+    KnowledgeGraphResponse,
     MemoryCreate,
     MemoryListQuery,
     MemoryListResponse,
+    MemoryMergeRequest,
+    MemoryMergeResponse,
     MemoryResponse,
     MemoryUpdate,
+    SemanticSearchItem,
+    SemanticSearchRequest,
+    SemanticSearchResponse,
 )
 from app.modules.session import repository as session_repo
 from app.shared import embeddings, llm
@@ -99,9 +111,9 @@ def decayed_importance(score: float, created_at: datetime, *, now: datetime | No
 def save_memory(req: MemoryCreate) -> MemoryResponse:
     turn_id = repository.next_turn_id(req.session_id)
 
-    summary: str | None = None      # TODO(2.3): LLM 生成
-    entities: list[str] = []         # TODO(2.3): LLM / jieba 提取
-    topics: list[str] = []           # TODO(2.3): LLM 生成
+    entities, topics, summary = extract_entities_and_topics(
+        req.user_query, req.ai_response
+    )
 
     importance = score_importance(req.user_query, req.ai_response, entities)
     vector = embeddings.embed(f"{req.user_query}\n{req.ai_response}")
@@ -425,3 +437,295 @@ def refine_session_memories(
         "generated_memories": generated_count,
         "failed_sessions": failed_sessions,
     }
+
+
+# ── 语义搜索 ──────────────────────────────────────────────
+
+def semantic_search(user_id: UUID, req: SemanticSearchRequest) -> SemanticSearchResponse:
+    """语义搜索：复用检索 pipeline（embed → Milvus → rerank）。"""
+    from app.modules.retrieval.schemas import RetrieveQuery
+    from app.modules.retrieval.service import retrieve_memories
+
+    results = retrieve_memories(RetrieveQuery(
+        user_id=user_id,
+        session_id=req.session_id,
+        query=req.query,
+        top_k=req.top_k,
+        coarse_top_n=min(req.top_k * 10, 200),
+    ))
+
+    items = []
+    for r in results:
+        items.append(SemanticSearchItem(
+            memory=MemoryResponse(
+                memory_id=r.memory_id,
+                user_id=user_id,
+                session_id=UUID(int=0),  # placeholder
+                turn_id=0,
+                user_query=r.user_query,
+                ai_response=r.ai_response,
+                summary=r.summary,
+                importance_score=r.importance_score,
+                created_at=r.created_at,
+            ),
+            relevance_score=r.relevance_score,
+        ))
+
+    # 回填完整信息
+    memory_ids = [item.memory.memory_id for item in items]
+    if memory_ids:
+        rows = {row["id"]: row for row in _batch_get(memory_ids)}
+        enriched = []
+        for item in items:
+            row = rows.get(item.memory.memory_id)
+            if row:
+                enriched.append(SemanticSearchItem(
+                    memory=_row_to_response(row),
+                    relevance_score=item.relevance_score,
+                ))
+        return SemanticSearchResponse(items=enriched)
+
+    return SemanticSearchResponse(items=items)
+
+
+def _batch_get(memory_ids: list[UUID]) -> list[dict]:
+    """批量获取记忆（不做用户过滤，调用方已验证）。"""
+    from sqlalchemy import select as sa_select
+    from app.modules.memory.models import memories
+    from app.shared import db
+
+    engine = db.get_engine()
+    with engine.connect() as conn:
+        rows = conn.execute(
+            sa_select(memories).where(memories.c.id.in_(memory_ids))
+        ).all()
+    return [dict(r._mapping) for r in rows]
+
+
+def _row_to_response(row: dict) -> MemoryResponse:
+    return MemoryResponse(
+        memory_id=row["id"],
+        user_id=row["user_id"],
+        session_id=row["session_id"],
+        turn_id=row["turn_id"],
+        user_query=row["user_query"],
+        ai_response=row["ai_response"],
+        summary=row["summary"],
+        entities=list(row["entities"]),
+        topics=list(row["topics"]),
+        importance_score=row["importance_score"],
+        created_at=row["created_at"],
+    )
+
+
+# ── 批量操作 ──────────────────────────────────────────────
+
+def batch_delete_memories(user_id: UUID, memory_ids: list[UUID]) -> BatchOperationResponse:
+    """批量删除记忆。"""
+    success_count, failed_ids = repository.batch_delete(memory_ids, user_id)
+    return BatchOperationResponse(success_count=success_count, failed_ids=failed_ids)
+
+
+def batch_archive_memories(user_id: UUID, memory_ids: list[UUID]) -> BatchOperationResponse:
+    """批量归档记忆。"""
+    count = repository.batch_archive(memory_ids, user_id)
+    failed = memory_ids[count:] if count < len(memory_ids) else []
+    return BatchOperationResponse(success_count=count, failed_ids=failed)
+
+
+# ── 记忆合并 ──────────────────────────────────────────────
+
+def merge_memories(user_id: UUID, req: MemoryMergeRequest) -> MemoryMergeResponse:
+    """合并多条记忆为一条摘要记忆。"""
+    from app.shared.llm import ChatMessage
+
+    # 获取所有待合并记忆
+    rows = []
+    for mid in req.memory_ids:
+        row = repository.get_by_id(mid, user_id)
+        if row is None:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail=f"Memory {mid} not found")
+        rows.append(row)
+
+    # 构造 LLM 合并 prompt
+    texts = []
+    for i, row in enumerate(rows, 1):
+        texts.append(f"{i}. 用户: {row['user_query']}\n   AI: {row['ai_response']}")
+
+    prompt = f"""将以下多段对话记忆合并为一条综合性摘要：
+
+{chr(10).join(texts)}
+
+要求：
+1. 保留所有关键信息和结论
+2. 去除重复内容
+3. 以清晰简洁的方式组织
+4. 不超过 300 字
+
+合并摘要："""
+
+    merged_text = llm.chat_complete(
+        [ChatMessage(role="user", content=prompt)],
+        max_tokens=500,
+        temperature=0.3,
+    )
+
+    # 提取实体/主题
+    all_queries = " ".join(r["user_query"] for r in rows)
+    entities, topics, summary = extract_entities_and_topics(all_queries, merged_text)
+
+    # 创建新记忆
+    session_id = rows[0]["session_id"]
+    turn_id = repository.next_turn_id(session_id)
+    max_importance = max(float(r["importance_score"]) for r in rows)
+
+    vector = embeddings.embed(f"【记忆合并】\n{merged_text}")
+
+    new_row = repository.insert_pg(
+        user_id=user_id,
+        session_id=session_id,
+        turn_id=turn_id,
+        user_query="【记忆合并】",
+        ai_response=merged_text,
+        summary=summary or merged_text[:100],
+        entities=entities,
+        topics=topics,
+        importance_score=min(max_importance + 0.1, 1.0),
+    )
+
+    repository.insert_vector(
+        memory_id=new_row["id"],
+        vector=vector,
+        user_id=user_id,
+        session_id=session_id,
+        importance_score=min(max_importance + 0.1, 1.0),
+    )
+
+    # 归档原始记忆
+    archived_ids: list[UUID] = []
+    if req.archive_originals:
+        repository.batch_archive(req.memory_ids, user_id)
+        archived_ids = list(req.memory_ids)
+
+    return MemoryMergeResponse(
+        merged_memory=_row_to_response(new_row),
+        archived_ids=archived_ids,
+    )
+
+
+# ── 回填实体/主题 ──────────────────────────────────────────
+
+def backfill_entities(user_id: UUID, *, limit: int = 50) -> dict:
+    """回填已有记忆的实体/主题/摘要。"""
+    from sqlalchemy import select as sa_select, update as sa_update, text
+    from app.modules.memory.models import memories
+    from app.shared import db
+
+    engine = db.get_engine()
+    with engine.connect() as conn:
+        rows = conn.execute(
+            sa_select(memories.c.id, memories.c.user_query, memories.c.ai_response)
+            .where(memories.c.user_id == user_id)
+            .where(memories.c.entities == "{}")
+            .where(memories.c.is_archived == False)  # noqa: E712
+            .order_by(memories.c.created_at.desc())
+            .limit(limit)
+        ).all()
+
+    processed = 0
+    failed = 0
+    for row in rows:
+        try:
+            entities, topics, summary = extract_entities_and_topics(
+                row.user_query, row.ai_response
+            )
+            with engine.begin() as conn:
+                conn.execute(
+                    sa_update(memories)
+                    .where(memories.c.id == row.id)
+                    .values(entities=entities, topics=topics, summary=summary)
+                )
+            processed += 1
+        except Exception:  # noqa: BLE001
+            failed += 1
+
+    return {"processed": processed, "failed": failed}
+
+
+# ── 清理配置 ──────────────────────────────────────────────
+
+def get_cleanup_config(user_id: UUID) -> CleanupConfigResponse:
+    """获取用户清理配置。"""
+    row = repository.get_cleanup_config(user_id)
+    if row is None:
+        return CleanupConfigResponse()
+    return CleanupConfigResponse(
+        auto_archive_enabled=row["auto_archive_enabled"],
+        importance_threshold=row["importance_threshold"],
+        age_days=row["age_days"],
+    )
+
+
+def update_cleanup_config(user_id: UUID, req: CleanupConfigUpdate) -> CleanupConfigResponse:
+    """更新用户清理配置。"""
+    row = repository.upsert_cleanup_config(
+        user_id,
+        auto_archive_enabled=req.auto_archive_enabled,
+        importance_threshold=req.importance_threshold,
+        age_days=req.age_days,
+    )
+    return CleanupConfigResponse(
+        auto_archive_enabled=row["auto_archive_enabled"],
+        importance_threshold=row["importance_threshold"],
+        age_days=row["age_days"],
+    )
+
+
+# ── 知识图谱 ──────────────────────────────────────────────
+
+def build_knowledge_graph(
+    user_id: UUID, *, limit: int = 200, min_importance: float = 0.3
+) -> KnowledgeGraphResponse:
+    """构建知识图谱数据（节点 + 边）。"""
+    from collections import Counter
+
+    rows = repository.get_entities_topics_for_graph(
+        user_id, limit=limit, min_importance=min_importance
+    )
+
+    node_counts: Counter[str] = Counter()
+    edge_counts: Counter[tuple[str, str]] = Counter()
+    node_types: dict[str, str] = {}
+
+    for row in rows:
+        entities = list(row.get("entities") or [])
+        topics = list(row.get("topics") or [])
+
+        for e in entities:
+            node_counts[e] += 1
+            node_types[e] = "entity"
+        for t in topics:
+            node_counts[t] += 1
+            node_types[t] = "topic"
+
+        # 同一记忆内的 entities/topics 形成共现边
+        all_tags = entities + topics
+        for i in range(len(all_tags)):
+            for j in range(i + 1, len(all_tags)):
+                pair = tuple(sorted([all_tags[i], all_tags[j]]))
+                edge_counts[pair] += 1
+
+    nodes = [
+        GraphNode(id=name, type=node_types[name], label=name, weight=count)
+        for name, count in node_counts.most_common(100)
+    ]
+    node_ids = {n.id for n in nodes}
+
+    edges = [
+        GraphEdge(source=pair[0], target=pair[1], weight=count)
+        for pair, count in edge_counts.most_common(300)
+        if pair[0] in node_ids and pair[1] in node_ids
+    ]
+
+    return KnowledgeGraphResponse(nodes=nodes, edges=edges)

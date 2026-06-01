@@ -67,3 +67,77 @@ class MemoryListResponse(BaseModel):
     """记忆列表响应（任务 3.2.1）。"""
     total: int
     items: list[MemoryResponse]
+
+
+# ── 语义搜索 ──────────────────────────────────────────────
+
+class SemanticSearchRequest(BaseModel):
+    query: str = Field(..., min_length=1)
+    top_k: int = Field(default=10, ge=1, le=50)
+    session_id: UUID | None = None
+
+
+class SemanticSearchItem(BaseModel):
+    memory: MemoryResponse
+    relevance_score: float
+
+
+class SemanticSearchResponse(BaseModel):
+    items: list[SemanticSearchItem]
+
+
+# ── 批量操作 ──────────────────────────────────────────────
+
+class BatchOperationRequest(BaseModel):
+    memory_ids: list[UUID] = Field(..., min_length=1, max_length=100)
+
+
+class BatchOperationResponse(BaseModel):
+    success_count: int
+    failed_ids: list[UUID] = Field(default_factory=list)
+
+
+# ── 记忆合并 ──────────────────────────────────────────────
+
+class MemoryMergeRequest(BaseModel):
+    memory_ids: list[UUID] = Field(..., min_length=2, max_length=20)
+    archive_originals: bool = True
+
+
+class MemoryMergeResponse(BaseModel):
+    merged_memory: MemoryResponse
+    archived_ids: list[UUID] = Field(default_factory=list)
+
+
+# ── 清理配置 ──────────────────────────────────────────────
+
+class CleanupConfigUpdate(BaseModel):
+    auto_archive_enabled: bool | None = None
+    importance_threshold: float | None = Field(default=None, ge=0, le=1)
+    age_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class CleanupConfigResponse(BaseModel):
+    auto_archive_enabled: bool = False
+    importance_threshold: float = 0.3
+    age_days: int = 365
+
+
+# ── 知识图谱 ──────────────────────────────────────────────
+
+class GraphNode(BaseModel):
+    id: str
+    type: str  # "entity" | "topic"
+    label: str
+    weight: int
+
+
+class GraphEdge(BaseModel):
+    source: str
+    target: str
+    weight: int
+
+
+class KnowledgeGraphResponse(BaseModel):
+    nodes: list[GraphNode]
+    edges: list[GraphEdge]

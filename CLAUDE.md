@@ -15,6 +15,10 @@ AI Agent 高相关记忆系统：自动存储会话 → 语义检索历史 → �
 # 启动全部服务（7 个容器）
 docker-compose up -d
 
+# 重建单个服务（修改代码后）
+docker-compose build admin-web --no-cache && docker-compose up -d admin-web   # 前端
+docker-compose build app --no-cache && docker-compose up -d app               # 后端
+
 # 后端日志 / 前端日志
 docker logs agents-app --tail 50
 docker logs agent-admin-web --tail 50
@@ -73,7 +77,7 @@ app/
 ├── modules/
 │   ├── auth/               # JWT 认证（login / dependencies.get_current_user）
 │   ├── session/            # 会话 CRUD
-│   ├── memory/             # 记忆 CRUD + 双写（PG + Milvus）+ Redis 缓存
+│   ├── memory/             # 记忆 CRUD + 双写（PG + Milvus）+ Redis 缓存 + 实体提取 + 语义搜索 + 批量操作 + 合并
 │   ├── retrieval/          # 多阶段检索（无 HTTP 路由，纯内部服务）
 │   ├── chat/               # 对话入口（RAG chain: retrieve → build → generate → writeback）
 │   ├── admin/              # 管理员接口
@@ -85,11 +89,12 @@ app/
 ```
 admin-web/src/
 ├── api/                    # Axios 封装（client.ts 统一拦截器 + JWT）
-├── stores/                 # Zustand（authStore / sessionStore）
+├── stores/                 # Zustand（authStore / sessionStore / memoryStore）
 ├── hooks/useSSE.ts         # SSE 流式对话核心 hook（@microsoft/fetch-event-source）
 ├── pages/Chat/             # 对话页（useChatSession hook 管理状态）
 ├── pages/Login/            # 登录页
-└── pages/Sessions/         # 会话列表
+├── pages/Sessions/         # 会话列表
+└── pages/Memories/         # 记忆管理（列表/搜索/批量操作/知识图谱）
 ```
 
 ### 核心数据流（RAG 链路）
@@ -113,7 +118,18 @@ admin-web/src/
 - **路由注册**：所有 HTTP 路由在 `app/main.py` 显式 `include_router`
 - **检索域无路由**：`retrieval/` 只对外暴露 `service.py`，是纯内部能力
 - **迁移文件**：`migrations/` 目录，按序号命名（0001_init.sql, 0002_...），lifespan 启动时自动执行
+- **memory 路由路径优先级**：固定路径端点（`/search`, `/batch-delete`, `/graph` 等）必须在 `/{memory_id}` 动态路径之前注册
 - **Git 提交**：默认不自动提交，仅当用户明确要求时才 commit
+
+## 服务端口
+
+| 服务 | 端口 | 容器名 |
+|------|------|--------|
+| 前端 (Nginx) | 3000 | agent-admin-web |
+| 后端 (FastAPI) | 8000 | agents-app |
+| PostgreSQL | 5432 | agents-postgres-1 |
+| Redis | 6379 | agents-redis-1 |
+| Milvus | 19530 | agents-milvus-standalone |
 
 ## 环境配置
 
@@ -125,6 +141,7 @@ admin-web/src/
 
 | 文档 | 路径 |
 |---|---|
+| 变更日志 | CHANGELOG.md |
 | 架构概览 | docs/claudeLogs/architecture-overview.md |
 | 后端模块详解 | docs/claudeLogs/backend-modules.md |
 | 数据模型与数据流 | docs/claudeLogs/data-models-and-flow.md |

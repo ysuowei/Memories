@@ -77,14 +77,89 @@ export interface Memory {
   user_id: string;
   session_id: string;
   turn_id: number;
-  timestamp: string;
   user_query: string;
   ai_response: string;
   summary?: string;
-  entities?: string[];
-  topics?: string[];
+  entities: string[];
+  topics: string[];
   importance_score: number;
-  is_archived: boolean;
+  created_at: string;
+  is_archived?: boolean;
+  is_pinned?: boolean;
+}
+
+export interface MemoryListResponse {
+  total: number;
+  items: Memory[];
+}
+
+export interface MemoryFilters {
+  session_id?: string;
+  start_date?: string;
+  end_date?: string;
+  min_importance?: number;
+  keyword?: string;
+  is_archived?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface SemanticSearchRequest {
+  query: string;
+  top_k?: number;
+  session_id?: string;
+}
+
+export interface SemanticSearchItem {
+  memory: Memory;
+  relevance_score: number;
+}
+
+export interface SemanticSearchResponse {
+  items: SemanticSearchItem[];
+}
+
+export interface BatchOperationRequest {
+  memory_ids: string[];
+}
+
+export interface BatchOperationResponse {
+  success_count: number;
+  failed_ids: string[];
+}
+
+export interface MemoryMergeRequest {
+  memory_ids: string[];
+  archive_originals?: boolean;
+}
+
+export interface MemoryMergeResponse {
+  merged_memory: Memory;
+  archived_ids: string[];
+}
+
+export interface CleanupConfig {
+  auto_archive_enabled: boolean;
+  importance_threshold: number;
+  age_days: number;
+}
+
+export interface GraphNode {
+  id: string;
+  type: 'entity' | 'topic';
+  label: string;
+  weight: number;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  weight: number;
+}
+
+export interface KnowledgeGraphResponse {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
 }
 
 // 消息类型（UI 用）
