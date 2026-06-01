@@ -13,8 +13,20 @@ export const createSession = async (data?: CreateSessionRequest): Promise<Sessio
   return response.data;
 };
 
-// 获取单个会话详情
-export const getSession = async (sessionId: string): Promise<Session> => {
-  const response = await apiClient.get<Session>(`/sessions/${sessionId}`);
+// 获取单个会话详情（含历史对话 turns）
+export interface SessionTurn {
+  memory_id: string;
+  turn_id: number;
+  user_query: string;
+  ai_response: string;
+  created_at: string;
+}
+
+export interface SessionDetail extends Session {
+  turns: SessionTurn[];
+}
+
+export const getSession = async (sessionId: string): Promise<SessionDetail> => {
+  const response = await apiClient.get<SessionDetail>(`/sessions/${sessionId}`);
   return response.data;
 };

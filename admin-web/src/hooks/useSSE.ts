@@ -3,26 +3,26 @@ import { fetchEventSource, EventSourceMessage } from '@microsoft/fetch-event-sou
 import { getToken } from '@/utils/storage';
 
 interface UseSSEOptions {
-  body?: any;  // 请求体（JSON 对象）
-  onMessage: (event: EventSourceMessage) => void;  // 传递原始 event 对象（包含 event 和 data 字段）
+  body?: any;
+  onMessage: (event: EventSourceMessage) => void;
   onError?: (error: Error) => void;
   onOpen?: () => void;
   onClose?: () => void;
 }
 
 export const useSSE = (url: string | null, options: UseSSEOptions) => {
-  const { body, onMessage, onError, onOpen, onClose } = options;
   const abortControllerRef = useRef<AbortController | null>(null);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
 
   const connect = useCallback(() => {
     if (!url) return;
 
-    // 创建新的 AbortController
     abortControllerRef.current = new AbortController();
 
     const token = getToken();
     if (!token) {
-      onError?.(new Error('未找到认证 token'));
+      optionsRef.current.onError?.(new Error('未找到认证 token'));
       return;
     }
 
@@ -32,25 +32,24 @@ export const useSSE = (url: string | null, options: UseSSEOptions) => {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${token}`
       },
-      body: body ? JSON.stringify(body) : undefined,  // 发送 JSON body
+      body: optionsRef.current.body ? JSON.stringify(optionsRef.current.body) : undefined,
       signal: abortControllerRef.current.signal,
       onopen: async () => {
-        onOpen?.();
+        optionsRef.current.onOpen?.();
       },
       onmessage: (event) => {
-        onMessage(event);  // 传递原始 event（包含 event 和 data 字段）
+        optionsRef.current.onMessage(event);
       },
       onerror: (error) => {
-        onError?.(error as Error);
-        throw error; // 停止重连
+        optionsRef.current.onError?.(error as Error);
+        throw error;
       },
       onclose: () => {
-        onClose?.();
+        optionsRef.current.onClose?.();
       }
     });
-  }, [url, body, onMessage, onError, onOpen, onClose]);
+  }, [url]);
 
-  // 断开连接
   const disconnect = useCallback(() => {
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
@@ -58,7 +57,6 @@ export const useSSE = (url: string | null, options: UseSSEOptions) => {
     }
   }, []);
 
-  // 组件卸载时断开连接
   useEffect(() => {
     return () => {
       disconnect();

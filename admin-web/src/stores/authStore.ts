@@ -14,9 +14,9 @@ interface AuthState {
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
-  token: null,
-  username: null,
-  isAdmin: false,
+  token: getToken(),
+  username: getUsername(),
+  isAdmin: getIsAdmin(),
   isLoading: false,
   error: null,
 

@@ -4,6 +4,7 @@ import { message } from 'antd';
 import { EventSourceMessage } from '@microsoft/fetch-event-source';
 import { useSessionStore } from '@/stores/sessionStore';
 import { getChatStreamConfig, ChatStreamConfig } from '@/api/chat';
+import { getSession } from '@/api/sessions';
 import { useSSE } from '@/hooks/useSSE';
 import { Message } from '@/types/api';
 
@@ -91,6 +92,31 @@ export const useChatSession = (sessionId: string | undefined) => {
     }
   }, [currentSessionId, setCurrentSession]);
 
+  // 进入已有会话时加载历史消息
+  useEffect(() => {
+    if (!sessionId) return;
+    getSession(sessionId).then((detail) => {
+      const history: Message[] = [];
+      for (const turn of detail.turns) {
+        history.push({
+          id: `${turn.memory_id}-user`,
+          role: 'user',
+          content: turn.user_query,
+          timestamp: turn.created_at
+        });
+        history.push({
+          id: turn.memory_id,
+          role: 'assistant',
+          content: turn.ai_response,
+          timestamp: turn.created_at
+        });
+      }
+      setMessages(history);
+    }).catch(() => {
+      // 会话不存在或无权限，忽略
+    });
+  }, [sessionId]);
+
   // 启动 SSE 连接
   useEffect(() => {
     if (sseConfig) {
@@ -99,7 +125,8 @@ export const useChatSession = (sessionId: string | undefined) => {
     return () => {
       disconnect();
     };
-  }, [sseConfig, connect, disconnect]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sseConfig]);
 
   const handleSend = async () => {
     if (!inputValue.trim() || isCreatingSession) return;

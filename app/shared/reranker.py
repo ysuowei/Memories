@@ -44,8 +44,7 @@ def rerank(query: str, docs: list[str], top_n: int | None = None) -> list[Rerank
         "query": query,
         "documents": docs,
     }
-    if top_n is not None:
-        payload["top_n"] = top_n
+    payload["top_n"] = top_n if top_n is not None else len(docs)
 
     headers = {
         "Authorization": f"Bearer {_require_key()}",
