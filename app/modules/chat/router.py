@@ -51,3 +51,16 @@ def chat(
         )
     response_model: ChatResponse = service.chat_sync(req, user_id=user_id)
     return response_model
+
+
+@router.get("/models")
+def list_models(current_user: dict = Depends(get_current_user)) -> dict:
+    """返回前端可选的 LLM 模型白名单 + 默认模型。
+
+    需登录访问，避免未授权探测。模型来源于 .env LLM_ALLOWED_MODELS（CSV）。
+    """
+    _ = current_user
+    return {
+        "models": list(config.LLM_ALLOWED_MODELS),
+        "default": config.LLM_MODEL,
+    }

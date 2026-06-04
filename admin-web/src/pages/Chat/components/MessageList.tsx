@@ -1,89 +1,113 @@
-import React, { useRef, useEffect } from 'react';
-import { List, Typography, Alert, Button } from 'antd';
-import { MessageOutlined } from '@ant-design/icons';
-import { Message } from '@/types/api';
-import { StreamMessage } from '@/components/StreamMessage';
-
-const { Text, Title } = Typography;
+import { useEffect, useRef } from 'react';
+import { Alert } from 'antd';
+import type { UIMessage } from 'ai';
+import {
+  Conversation,
+  ConversationContent,
+} from '@/components/ai-elements/conversation';
+import { Message, MessageContent, MessageAvatar } from '@/components/ai-elements/message';
+import { Response } from '@/components/ai-elements/response';
+import { Sources, Source } from '@/components/ai-elements/sources';
+import { Actions, Action } from '@/components/ai-elements/actions';
 
 interface MessageListProps {
-  messages: Message[];
-  currentAIMessage: string;
-  sseError: string | null;
-  onRetry: () => void;
+  messages: UIMessage[];
+  status: 'submitted' | 'streaming' | 'ready' | 'error' | string;
+  error: Error | undefined;
   hasSession: boolean;
+  onRetry: () => void;
 }
 
-export const MessageList: React.FC<MessageListProps> = ({
-  messages,
-  currentAIMessage,
-  sseError,
-  onRetry,
-  hasSession
-}) => {
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+function partsToText(message: UIMessage): string {
+  if (!message.parts) return '';
+  return message.parts
+    .filter((p) => p.type === 'text')
+    .map((p) => (p as { text?: string }).text ?? '')
+    .join('');
+}
 
-  // 自动滚动到底部
+function partsToSources(message: UIMessage): string[] {
+  if (!message.parts) return [];
+  const ids: string[] = [];
+  for (const part of message.parts) {
+    if ((part as any).type === 'data-meta') {
+      const data = (part as any).data ?? {};
+      if (Array.isArray(data.retrieved_memory_ids)) {
+        ids.push(...data.retrieved_memory_ids);
+      }
+    }
+  }
+  return ids;
+}
+
+export function MessageList({ messages, status, error, hasSession, onRetry }: MessageListProps) {
+  const containerRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages, currentAIMessage]);
+    const el = containerRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, [messages, status]);
 
   return (
-    <div className="messages-container">
-      {messages.length === 0 && !currentAIMessage && (
-        <div className="empty-messages">
-          {hasSession ? (
-            <Text type="secondary">开始对话吧...</Text>
-          ) : (
-            <div style={{ textAlign: 'center' }}>
-              <MessageOutlined style={{ fontSize: '48px', color: '#1890ff', marginBottom: '16px' }} />
-              <Title level={4} style={{ marginBottom: '8px' }}>开始新对话</Title>
-              <Text type="secondary">发送消息开始与 AI 的对话</Text>
-            </div>
-          )}
-        </div>
+    <Conversation ref={containerRef as any} className="flex-1">
+      {messages.length === 0 && (
+        <ConversationContent className="items-center justify-center text-center text-muted-foreground">
+          {hasSession ? '开始对话吧…' : '发送消息开始与 AI 的对话'}
+        </ConversationContent>
       )}
-
-      <List
-        dataSource={messages}
-        renderItem={(msg) => (
-          <div
-            key={msg.id}
-            className={`message-item ${msg.role === 'user' ? 'user-message' : 'ai-message'}`}
-          >
-            <div className="message-content">
-              <Text strong>{msg.role === 'user' ? '你' : 'AI'}</Text>
-              <div className="message-text">{msg.content}</div>
-            </div>
-          </div>
+      <ConversationContent>
+        {messages.map((m, idx) => {
+          const isUser = m.role === 'user';
+          const text = partsToText(m);
+          const sources = !isUser ? partsToSources(m) : [];
+          const isLastAssistant = !isUser && idx === messages.length - 1;
+          return (
+            <Message key={m.id} from={isUser ? 'user' : 'assistant'}>
+              <MessageAvatar name={isUser ? '你' : 'AI'} />
+              <div className="flex max-w-[80%] flex-col">
+                <MessageContent from={isUser ? 'user' : 'assistant'}>
+                  {isUser ? (
+                    <span className="whitespace-pre-wrap">{text}</span>
+                  ) : (
+                    <Response>{text}</Response>
+                  )}
+                </MessageContent>
+                {sources.length > 0 && (
+                  <Sources count={sources.length}>
+                    {sources.map((id) => (
+                      <Source key={id} title={id}>
+                        {id}
+                      </Source>
+                    ))}
+                  </Sources>
+                )}
+                {isLastAssistant && status === 'error' && (
+                  <Actions>
+                    <Action onClick={onRetry}>重试</Action>
+                  </Actions>
+                )}
+              </div>
+            </Message>
+          );
+        })}
+        {error && (
+          <Alert
+            type="error"
+            showIcon
+            message="对话出错"
+            description={error.message}
+            action={
+              <button
+                type="button"
+                onClick={onRetry}
+                className="rounded-md bg-destructive px-2 py-1 text-xs text-destructive-foreground"
+              >
+                重试
+              </button>
+            }
+            style={{ marginTop: 8 }}
+          />
         )}
-      />
-
-      {currentAIMessage && (
-        <div className="message-item ai-message">
-          <div className="message-content">
-            <Text strong>AI</Text>
-            <StreamMessage content={currentAIMessage} />
-          </div>
-        </div>
-      )}
-
-      {sseError && (
-        <Alert
-          message="连接中断"
-          description={sseError}
-          type="error"
-          showIcon
-          action={
-            <Button size="small" danger onClick={onRetry}>
-              重试
-            </Button>
-          }
-          style={{ marginTop: '16px' }}
-        />
-      )}
-
-      <div ref={messagesEndRef} />
-    </div>
+      </ConversationContent>
+    </Conversation>
   );
-};
+}

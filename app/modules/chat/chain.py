@@ -49,12 +49,12 @@ def build_step(
     return prompts.build_messages(user_message, retrieved)
 
 
-def generate_step_sync(messages: list[ChatMessage]) -> str:
-    return llm.chat_complete(messages)
+def generate_step_sync(messages: list[ChatMessage], *, model: str | None = None) -> str:
+    return llm.chat_complete(messages, model=model)
 
 
-def generate_step_stream(messages: list[ChatMessage]) -> Iterator[str]:
-    return llm.chat_complete_stream(messages)
+def generate_step_stream(messages: list[ChatMessage], *, model: str | None = None) -> Iterator[str]:
+    return llm.chat_complete_stream(messages, model=model)
 
 
 def writeback_step(

@@ -15,15 +15,26 @@ from uuid import UUID
 
 from app.modules.chat import chain
 from app.modules.chat.schemas import ChatRequest, ChatResponse
+from app.shared import config
 
 logger = logging.getLogger(__name__)
+
+
+def _resolve_model(requested: str | None) -> str | None:
+    """白名单校验：不在 LLM_ALLOWED_MODELS 内则忽略，回退到默认 LLM_MODEL。"""
+    if requested is None:
+        return None
+    if requested in config.LLM_ALLOWED_MODELS:
+        return requested
+    logger.warning("requested model %r not in allowlist, falling back to default", requested)
+    return None
 
 
 def chat_sync(req: ChatRequest, *, user_id: UUID) -> ChatResponse:
     """非流式对话（任务 3.3.2：user_id 从 JWT token 提取）。"""
     session_id, retrieved = chain.retrieve_step(req, user_id=user_id)
     messages = chain.build_step(req.message, retrieved)
-    reply = chain.generate_step_sync(messages)
+    reply = chain.generate_step_sync(messages, model=_resolve_model(req.model))
 
     saved = chain.writeback_step(
         user_id=user_id,
@@ -59,7 +70,7 @@ def chat_stream(req: ChatRequest, *, user_id: UUID) -> Iterator[bytes]:
         messages = chain.build_step(req.message, retrieved)
 
         chunks: list[str] = []
-        for delta in chain.generate_step_stream(messages):
+        for delta in chain.generate_step_stream(messages, model=_resolve_model(req.model)):
             chunks.append(delta)
             yield _sse_event("delta", {"text": delta})
 
@@ -84,5 +95,4 @@ def chat_stream(req: ChatRequest, *, user_id: UUID) -> Iterator[bytes]:
         yield _sse_event("done", {})
     except Exception as exc:  # noqa: BLE001
         logger.exception("chat_stream failed")
-        yield _sse_event("error", {"message": str(exc)})
         yield _sse_event("error", {"message": str(exc)})

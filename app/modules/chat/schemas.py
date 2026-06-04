@@ -16,6 +16,8 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1)
     # None 表示走 .env LLM_STREAM_ENABLED 默认；显式 True/False 时由请求体覆盖
     stream: bool | None = None
+    # None 表示用 .env LLM_MODEL 默认；前端切换模型时携带，需在 LLM_ALLOWED_MODELS 白名单内
+    model: str | None = None
 
 
 class ChatResponse(BaseModel):

@@ -38,11 +38,12 @@ def _build_payload(
     messages: list[ChatMessage],
     *,
     stream: bool,
+    model: str | None,
     max_tokens: int | None,
     temperature: float | None,
 ) -> dict:
     return {
-        "model": config.LLM_MODEL,
+        "model": model or config.LLM_MODEL,
         "messages": [{"role": m.role, "content": m.content} for m in messages],
         "stream": stream,
         "max_tokens": max_tokens if max_tokens is not None else config.LLM_MAX_TOKENS,
@@ -60,6 +61,7 @@ def _headers() -> dict:
 def chat_complete(
     messages: list[ChatMessage],
     *,
+    model: str | None = None,
     max_tokens: int | None = None,
     temperature: float | None = None,
 ) -> str:
@@ -69,7 +71,7 @@ def chat_complete(
 
     url = config.LLM_API_BASE_URL.rstrip("/") + "/chat/completions"
     payload = _build_payload(
-        messages, stream=False, max_tokens=max_tokens, temperature=temperature
+        messages, stream=False, model=model, max_tokens=max_tokens, temperature=temperature
     )
 
     try:
@@ -99,6 +101,7 @@ def chat_complete(
 def chat_complete_stream(
     messages: list[ChatMessage],
     *,
+    model: str | None = None,
     max_tokens: int | None = None,
     temperature: float | None = None,
 ) -> Iterator[str]:
@@ -111,7 +114,7 @@ def chat_complete_stream(
 
     url = config.LLM_API_BASE_URL.rstrip("/") + "/chat/completions"
     payload = _build_payload(
-        messages, stream=True, max_tokens=max_tokens, temperature=temperature
+        messages, stream=True, model=model, max_tokens=max_tokens, temperature=temperature
     )
 
     client = http_client.get_client()

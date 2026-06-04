@@ -87,6 +87,17 @@ LLM_MAX_TOKENS: int = _int("LLM_MAX_TOKENS", 2048)
 LLM_TEMPERATURE: float = _float("LLM_TEMPERATURE", 0.7)
 LLM_CONTEXT_WINDOW: int = _int("LLM_CONTEXT_WINDOW", 32768)  # Qwen2.5-7B 上下文窗口
 
+
+def _csv_list(name: str, default: list[str]) -> list[str]:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+# 模型白名单：前端可选模型必须在此列表内，避免任意字符串穿透到上游
+LLM_ALLOWED_MODELS: list[str] = _csv_list("LLM_ALLOWED_MODELS", [LLM_MODEL])
+
 # ── 高级检索过滤 ──────────────────────────────────────────
 RETRIEVAL_TIME_DECAY_DAYS: int = _int("RETRIEVAL_TIME_DECAY_DAYS", 365)
 RETRIEVAL_OLD_MEMORY_THRESHOLD: float = _float("RETRIEVAL_OLD_MEMORY_THRESHOLD", 0.85)

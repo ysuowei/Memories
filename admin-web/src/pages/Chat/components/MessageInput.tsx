@@ -1,51 +1,37 @@
-import React from 'react';
-import { Input, Button, Space } from 'antd';
-import { SendOutlined } from '@ant-design/icons';
-
-const { TextArea } = Input;
+import {
+  PromptInput,
+  PromptInputTextarea,
+  PromptInputToolbar,
+  PromptInputTools,
+  PromptInputSubmit,
+  PromptInputModelSelect,
+} from '@/components/ai-elements/prompt-input';
+import { useModelStore } from '@/stores/modelStore';
 
 interface MessageInputProps {
-  value: string;
-  onChange: (value: string) => void;
-  onSend: () => void;
-  disabled?: boolean;
+  onSend: (text: string) => void;
+  status: 'submitted' | 'streaming' | 'ready' | 'error' | string;
 }
 
-export const MessageInput: React.FC<MessageInputProps> = ({
-  value,
-  onChange,
-  onSend,
-  disabled = false
-}) => {
-  const handleKeyPress = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      onSend();
-    }
-  };
+export function MessageInput({ onSend, status }: MessageInputProps) {
+  const { models, selectedModel, setModel } = useModelStore();
+  const safeStatus = (['submitted', 'streaming', 'ready', 'error'] as const).find((s) => s === status) ?? 'ready';
 
   return (
-    <div className="input-container">
-      <Space.Compact style={{ width: '100%' }}>
-        <TextArea
-          value={value}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyPress={handleKeyPress}
-          placeholder="输入消息... (Enter 发送，Shift+Enter 换行)"
-          autoSize={{ minRows: 1, maxRows: 4 }}
-          disabled={disabled}
-          style={{ flex: 1 }}
-        />
-        <Button
-          type="primary"
-          icon={<SendOutlined />}
-          onClick={onSend}
-          disabled={disabled || !value.trim()}
-          style={{ height: 'auto' }}
-        >
-          发送
-        </Button>
-      </Space.Compact>
-    </div>
+    <PromptInput onSubmit={(text) => onSend(text)} className="mt-3">
+      <PromptInputTextarea placeholder="输入消息… (Enter 发送，Shift+Enter 换行)" />
+      <PromptInputToolbar>
+        <PromptInputTools>
+          {models.length > 0 && (
+            <PromptInputModelSelect
+              value={selectedModel ?? ''}
+              onValueChange={setModel}
+              options={models.map((m) => ({ value: m, label: m }))}
+            />
+          )}
+        </PromptInputTools>
+        <PromptInputSubmit status={safeStatus} />
+      </PromptInputToolbar>
+    </PromptInput>
   );
-};
+}

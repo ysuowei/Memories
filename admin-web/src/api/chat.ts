@@ -11,20 +11,36 @@ export const chatSync = async (data: ChatRequest): Promise<ChatResponse> => {
   return response.data;
 };
 
-// 流式对话配置（返回 URL + body，由 useSSE hook 处理）
+// 流式对话配置（保留导出供测试与潜在的非 useChat 调用使用）
 export interface ChatStreamConfig {
   url: string;
   body: ChatRequest;
 }
 
-export const getChatStreamConfig = (sessionId: string, message: string): ChatStreamConfig => {
+export const getChatStreamConfig = (
+  sessionId: string,
+  message: string,
+  model?: string | null,
+): ChatStreamConfig => {
   const url = API_BASE_URL ? `${API_BASE_URL}/chat` : '/chat';
   return {
     url,
     body: {
       session_id: sessionId,
       message,
-      stream: true
-    }
+      stream: true,
+      ...(model ? { model } : {}),
+    },
   };
+};
+
+// 模型列表
+export interface ModelListResponse {
+  models: string[];
+  default: string;
+}
+
+export const fetchModels = async (): Promise<ModelListResponse> => {
+  const response = await apiClient.get<ModelListResponse>('/chat/models');
+  return response.data;
 };
