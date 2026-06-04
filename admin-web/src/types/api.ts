@@ -163,6 +163,36 @@ export interface KnowledgeGraphResponse {
   edges: GraphEdge[];
 }
 
+// 导出（与后端 app/modules/export/schemas.py 对应）
+export type ExportFormat = 'markdown' | 'json';
+
+export interface ExportFiltersPayload {
+  session_id?: string;
+  start_date?: string;
+  end_date?: string;
+  min_importance?: number;
+  keyword?: string;
+  is_archived?: boolean;
+}
+
+export interface ExportQueryPayload {
+  text: string;
+  top_k?: number;
+}
+
+export interface ExportSource {
+  ids?: string[];
+  filters?: ExportFiltersPayload;
+  query?: ExportQueryPayload;
+}
+
+export interface ExportRequest {
+  source: ExportSource;
+  format?: ExportFormat;
+  include_graph?: boolean;
+  max_records?: number;
+}
+
 // 消息类型（UI 用）
 export interface Message {
   id: string;

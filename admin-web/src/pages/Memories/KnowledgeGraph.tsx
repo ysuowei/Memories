@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Card, Slider, InputNumber, Space, Spin, Empty, Row, Col, Typography } from 'antd';
 import { getKnowledgeGraph } from '@/api/memories';
 import { GraphNode, GraphEdge, KnowledgeGraphResponse } from '@/types/api';
+import { ExportButton } from './components/ExportButton';
 
 const { Text } = Typography;
 
@@ -123,6 +124,14 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick }) => {
             <span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: '#52c41a' }} />
             <Text>主题</Text>
           </Space>
+        </Col>
+        <Col flex="auto" style={{ textAlign: 'right' }}>
+          <ExportButton
+            source={{ filters: { min_importance: minImportance, is_archived: false } }}
+            label="导出图谱"
+            defaultIncludeGraph
+            showGraphSwitch={false}
+          />
         </Col>
       </Row>
       <Spin spinning={loading}>

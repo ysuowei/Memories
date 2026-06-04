@@ -10,6 +10,7 @@ import {
   MemoryMergeResponse,
   CleanupConfig,
   KnowledgeGraphResponse,
+  ExportRequest,
 } from '@/types/api';
 
 export const listMemories = async (filters?: MemoryFilters): Promise<MemoryListResponse> => {
@@ -83,8 +84,49 @@ export const getKnowledgeGraph = async (limit?: number, minImportance?: number):
   return response.data;
 };
 
-export const exportMemories = (format: 'json' | 'csv' = 'json'): string => {
-  const token = localStorage.getItem('token');
-  const baseURL = apiClient.defaults.baseURL || '';
-  return `${baseURL}/memories/export?format=${format}&token=${token}`;
+export const exportMemories = async (
+  req: ExportRequest,
+): Promise<{ blob: Blob; filename: string }> => {
+  const accept = (req.format ?? 'markdown') === 'markdown'
+    ? 'text/markdown'
+    : 'application/json';
+
+  const response = await apiClient.post<Blob>('/memories/export', req, {
+    responseType: 'blob',
+    headers: { Accept: accept },
+  });
+
+  const disposition = (response.headers as Record<string, string>)['content-disposition'] || '';
+  const filename = parseFilename(disposition) || defaultFilename(req.format);
+  return { blob: response.data, filename };
 };
+
+function parseFilename(contentDisposition: string): string | null {
+  if (!contentDisposition) return null;
+  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(contentDisposition);
+  if (utf8?.[1]) {
+    try { return decodeURIComponent(utf8[1].trim()); } catch { /* ignore */ }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(contentDisposition);
+  return plain?.[1]?.trim() ?? null;
+}
+
+function defaultFilename(format?: 'markdown' | 'json'): string {
+  const ts = new Date()
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\..+/, '')
+    .replace('T', '-');
+  return `memories-${ts}.${format === 'json' ? 'json' : 'md'}`;
+}
+
+export function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 0);
+}

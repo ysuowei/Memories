@@ -5,18 +5,18 @@ import {
 } from 'antd';
 import {
   SearchOutlined, DeleteOutlined, InboxOutlined, MergeCellsOutlined,
-  ExportOutlined, SettingOutlined, StarOutlined, StarFilled,
+  SettingOutlined, StarOutlined, StarFilled,
   ApartmentOutlined, UnorderedListOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useMemoryStore } from '@/stores/memoryStore';
-import { Memory, SemanticSearchItem } from '@/types/api';
-import { exportMemories } from '@/api/memories';
+import { Memory, SemanticSearchItem, ExportSource } from '@/types/api';
 import { MemoryDetail } from './MemoryDetail';
 import { CleanupConfig } from './CleanupConfig';
 import { MergeModal } from './MergeModal';
 import { KnowledgeGraph } from './KnowledgeGraph';
+import { ExportButton } from './components/ExportButton';
 
 const { Search } = Input;
 const { RangePicker } = DatePicker;
@@ -50,11 +50,6 @@ export const Memories: React.FC = () => {
     }
   };
 
-  const handleExport = (format: 'json' | 'csv') => {
-    const url = exportMemories(format);
-    window.open(url, '_blank');
-  };
-
   const handlePin = async (record: Memory) => {
     await updateMemory(record.memory_id, { is_pinned: !record.is_pinned });
     message.success(record.is_pinned ? '已取消标记' : '已标记重要');
@@ -73,6 +68,19 @@ export const Memories: React.FC = () => {
   const displayData: Memory[] = searchResults.length > 0
     ? searchResults.map((item: SemanticSearchItem) => item.memory)
     : memories;
+
+  const toolbarSource: ExportSource = searchResults.length > 0
+    ? { query: { text: searchQuery, top_k: Math.max(searchResults.length, 20) } }
+    : { filters: {
+        session_id: filters.session_id,
+        start_date: filters.start_date,
+        end_date: filters.end_date,
+        min_importance: filters.min_importance,
+        keyword: filters.keyword,
+        is_archived: filters.is_archived,
+      } };
+
+  const toolbarLabel = searchResults.length > 0 ? '导出搜索结果' : '导出筛选结果';
 
   const columns: ColumnsType<Memory> = [
     {
@@ -187,9 +195,10 @@ export const Memories: React.FC = () => {
           </Col>
           <Col>
             <Space>
-              <Tooltip title="导出 JSON">
-                <Button icon={<ExportOutlined />} onClick={() => handleExport('json')}>导出</Button>
-              </Tooltip>
+              <ExportButton
+                source={toolbarSource}
+                label={toolbarLabel}
+              />
               <Tooltip title="清理配置">
                 <Button icon={<SettingOutlined />} onClick={() => setShowConfig(true)} />
               </Tooltip>
@@ -200,7 +209,7 @@ export const Memories: React.FC = () => {
 
       {selectedIds.length > 0 && (
         <Card size="small" style={{ marginBottom: 16 }}>
-          <Space>
+          <Space wrap>
             <span>已选 {selectedIds.length} 条</span>
             <Popconfirm title={`确认删除 ${selectedIds.length} 条记忆？`} onConfirm={handleBatchDelete}>
               <Button size="small" danger icon={<DeleteOutlined />}>批量删除</Button>
@@ -209,6 +218,12 @@ export const Memories: React.FC = () => {
             {selectedIds.length >= 2 && (
               <Button size="small" icon={<MergeCellsOutlined />} onClick={() => setShowMerge(true)}>合并</Button>
             )}
+            <ExportButton
+              size="small"
+              source={{ ids: selectedIds }}
+              label="导出已选"
+              showGraphSwitch
+            />
             <Button size="small" type="link" onClick={clearSelection}>取消选择</Button>
           </Space>
         </Card>

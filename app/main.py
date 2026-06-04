@@ -28,6 +28,7 @@ from app.modules.chat.router import router as chat_router
 from app.modules.memory.router import router as memory_router
 from app.modules.auth.router import router as auth_router
 from app.modules.admin.router import router as admin_router
+from app.modules.export.router import router as export_router
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -87,6 +88,7 @@ app.add_exception_handler(Exception, generic_exception_handler)
 app.include_router(session_router, prefix="/sessions", tags=["session"])
 app.include_router(chat_router, prefix="/chat", tags=["chat"])
 app.include_router(memory_router, prefix="/memories", tags=["memory"])
+app.include_router(export_router, prefix="/memories", tags=["export"])
 app.include_router(auth_router, prefix="/auth", tags=["auth"])
 app.include_router(admin_router, prefix="/admin", tags=["admin"])
 

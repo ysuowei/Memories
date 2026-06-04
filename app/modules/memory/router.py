@@ -10,20 +10,18 @@
   GET    /memories/cleanup-config    # 获取清理配置
   PUT    /memories/cleanup-config    # 更新清理配置
   GET    /memories/graph        # 知识图谱数据
-  GET    /memories/export       # 导出（JSON / CSV）
   GET    /memories/{id}         # 详情
   PUT    /memories/{id}         # 更新（仅 importance_score / is_pinned）
   DELETE /memories/{id}         # 删除（PG + Milvus + Redis）
+
+导出能力由 app.modules.export.router 提供（POST /memories/export）。
 """
 from __future__ import annotations
 
-import csv
-import io
 from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
 
 from app.modules.auth.dependencies import get_current_user
 from app.modules.memory import service
@@ -154,70 +152,6 @@ def get_knowledge_graph(
     """获取知识图谱数据。"""
     user_id = current_user["user_id"]
     return service.build_knowledge_graph(user_id, limit=limit, min_importance=min_importance)
-
-
-@router.get("/export")
-def export_memories(
-    current_user: dict = Depends(get_current_user),
-    format: str = Query("json", regex="^(json|csv)$"),
-    session_id: UUID | None = Query(None),
-    start_date: datetime | None = Query(None),
-    end_date: datetime | None = Query(None),
-    min_importance: float | None = Query(None, ge=0, le=1),
-) -> StreamingResponse:
-    """导出记忆。"""
-    user_id = current_user["user_id"]
-    query = MemoryListQuery(
-        session_id=session_id,
-        start_date=start_date,
-        end_date=end_date,
-        min_importance=min_importance,
-        keyword=None,
-        limit=100000,
-        offset=0,
-    )
-    result = service.list_memories(user_id, query)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"memories_{timestamp}.{format}"
-
-    if format == "json":
-        import json
-        content = json.dumps(
-            [item.model_dump(mode="json") for item in result.items],
-            ensure_ascii=False,
-            indent=2,
-        )
-        return StreamingResponse(
-            io.StringIO(content),
-            media_type="application/json",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-        )
-    else:
-        output = io.StringIO()
-        if result.items:
-            fieldnames = [
-                "memory_id", "session_id", "turn_id", "user_query",
-                "ai_response", "summary", "importance_score", "created_at",
-            ]
-            writer = csv.DictWriter(output, fieldnames=fieldnames)
-            writer.writeheader()
-            for item in result.items:
-                writer.writerow({
-                    "memory_id": str(item.memory_id),
-                    "session_id": str(item.session_id),
-                    "turn_id": item.turn_id,
-                    "user_query": item.user_query,
-                    "ai_response": item.ai_response,
-                    "summary": item.summary or "",
-                    "importance_score": item.importance_score,
-                    "created_at": item.created_at.isoformat(),
-                })
-        output.seek(0)
-        return StreamingResponse(
-            output,
-            media_type="text/csv",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-        )
 
 
 # ── 动态路径端点 ──────────────────────────────────────────
