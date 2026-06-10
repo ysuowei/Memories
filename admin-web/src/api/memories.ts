@@ -91,6 +91,17 @@ export const getKnowledgeGraph = async (limit?: number, minImportance?: number):
   return response.data;
 };
 
+export const backfillEntities = async (
+  limit = 50,
+): Promise<{ scanned: number; processed: number; failed: number }> => {
+  const response = await apiClient.post<{ scanned: number; processed: number; failed: number }>(
+    '/memories/backfill-entities',
+    null,
+    { params: { limit } },
+  );
+  return response.data;
+};
+
 export const exportMemories = async (
   req: ExportRequest,
 ): Promise<{ blob: Blob; filename: string }> => {

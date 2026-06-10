@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { Card, Slider, InputNumber, Space, Spin, Empty, Row, Col, Typography, Input, Tag, Drawer, List, Badge, Tooltip, Button } from 'antd';
-import { SearchOutlined, ZoomInOutlined, ZoomOutOutlined, ReloadOutlined, SyncOutlined } from '@ant-design/icons';
-import { getKnowledgeGraph, listMemories } from '@/api/memories';
+import { Card, Slider, InputNumber, Space, Spin, Empty, Row, Col, Typography, Input, Tag, Drawer, List, Badge, Tooltip, Button, message, Modal, Menu } from 'antd';
+import { SearchOutlined, ZoomInOutlined, ZoomOutOutlined, ReloadOutlined, SyncOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { getKnowledgeGraph, listMemories, backfillEntities } from '@/api/memories';
 import { GraphNode, GraphEdge, KnowledgeGraphResponse, MemoryFilters, Memory } from '@/types/api';
 import { ExportButton } from './components/ExportButton';
 import dayjs from 'dayjs';
@@ -193,6 +193,28 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick }) => {
     }
   };
 
+  const [backfilling, setBackfilling] = useState(false);
+  const handleBackfill = () => {
+    Modal.confirm({
+      title: '重新提取实体/主题',
+      content: '将扫描所有 entities 与 topics 都为空的记忆（含已归档），调用 LLM 重新提取并写回。每条记忆约耗时 1-2 秒，请耐心等待。',
+      okText: '开始提取',
+      cancelText: '取消',
+      onOk: async () => {
+        setBackfilling(true);
+        try {
+          const res = await backfillEntities(50);
+          message.success(`扫描 ${res.scanned} 条，成功 ${res.processed} 条，失败 ${res.failed} 条`);
+          await loadGraph();
+        } catch (err: any) {
+          message.error(`重新提取失败：${err?.message ?? '未知错误'}`);
+        } finally {
+          setBackfilling(false);
+        }
+      },
+    });
+  };
+
   useEffect(() => { loadGraph(); }, [limit, minImportance]);
 
   // 力导向布局
@@ -239,6 +261,34 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick }) => {
   // 拖拽逻辑
   const [dragging, setDragging] = useState<string | null>(null);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
+
+  // 右键菜单
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; node: SimNode } | null>(null);
+
+  const handleContextMenu = (e: React.MouseEvent, node: SimNode) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = svgRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    setContextMenu({
+      x: e.clientX - rect.left,
+      y: e.clientY - rect.top,
+      node,
+    });
+  };
+
+  const closeContextMenu = () => setContextMenu(null);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => closeContextMenu();
+    window.addEventListener('click', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      window.removeEventListener('click', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [contextMenu]);
 
   const handleMouseDown = (e: React.MouseEvent, node: SimNode) => {
     e.stopPropagation();
@@ -332,12 +382,7 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick }) => {
                   key={node.id}
                   style={{ cursor: 'pointer' }}
                   onMouseDown={(e) => handleMouseDown(e, node)}
-                  onClick={(_) => {
-                    if (!dragging) {
-                      onNodeClick?.(node.label, node.type);
-                      loadRelatedMemories(node);
-                    }
-                  }}
+                  onContextMenu={(e) => handleContextMenu(e, node)}
                 >
                   {/* 选中光晕 */}
                   {isSelected && (
@@ -402,6 +447,45 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick }) => {
             />
           </Tooltip>
         </div>
+
+        {/* 右键菜单 */}
+        {contextMenu && (
+          <div
+            style={{
+              position: 'absolute',
+              left: contextMenu.x,
+              top: contextMenu.y,
+              zIndex: 10,
+              boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
+              borderRadius: 4,
+              background: '#fff',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <Menu
+              style={{ minWidth: 160, border: 'none' }}
+              items={[
+                {
+                  key: 'view',
+                  label: `查看相关记忆`,
+                  onClick: () => {
+                    onNodeClick?.(contextMenu.node.label, contextMenu.node.type);
+                    loadRelatedMemories(contextMenu.node);
+                    closeContextMenu();
+                  },
+                },
+                {
+                  key: 'search',
+                  label: `以"${contextMenu.node.label}"为关键字搜索`,
+                  onClick: () => {
+                    setSearchText(contextMenu.node.label);
+                    closeContextMenu();
+                  },
+                },
+              ]}
+            />
+          </div>
+        )}
       </div>
     );
   };
@@ -446,6 +530,15 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick }) => {
         </Col>
         <Col style={{ textAlign: 'right' }}>
           <Space>
+            <Tooltip title="对所有 entities/topics 都为空的记忆（含已归档）重新调用 LLM 抽取">
+              <Button
+                icon={<ThunderboltOutlined spin={backfilling} />}
+                onClick={handleBackfill}
+                loading={backfilling}
+              >
+                重新提取
+              </Button>
+            </Tooltip>
             <Tooltip title="重新加载图谱数据">
               <Button
                 icon={<SyncOutlined spin={loading} />}

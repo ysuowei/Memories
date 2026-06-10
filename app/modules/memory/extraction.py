@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 from app.shared import llm
 from app.shared.llm import ChatMessage
@@ -29,6 +30,25 @@ AI: {ai_response}
 {{"entities": ["实体1", "实体2"], "topics": ["主题1", "主题2"], "summary": "一句话摘要"}}"""
 
 
+def _parse_json_lenient(raw: str) -> dict:
+    """尽量从 LLM 输出中解析出 JSON 对象，容忍代码围栏与首尾噪声。"""
+    text = raw.strip()
+    # 去掉 ```json ... ``` 围栏
+    fence = re.search(r"```(?:json)?\s*(.*?)\s*```", text, re.DOTALL | re.IGNORECASE)
+    if fence:
+        text = fence.group(1).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    # 退而求其次：抓第一个 { 到最后一个 } 之间的内容
+    start = text.find("{")
+    end = text.rfind("}")
+    if start >= 0 and end > start:
+        return json.loads(text[start : end + 1])
+    raise ValueError("no JSON object in LLM response")
+
+
 def extract(user_query: str, ai_response: str) -> tuple[list[str], list[str], str | None]:
     """提取实体、主题和摘要。
 
@@ -42,10 +62,10 @@ def extract(user_query: str, ai_response: str) -> tuple[list[str], list[str], st
         )
         result = llm.chat_complete(
             [ChatMessage(role="user", content=prompt)],
-            max_tokens=300,
+            max_tokens=800,
             temperature=0.1,
         )
-        data = json.loads(result.strip())
+        data = _parse_json_lenient(result)
         entities = [str(e) for e in data.get("entities", []) if e][:10]
         topics = [str(t) for t in data.get("topics", []) if t][:5]
         summary = str(data.get("summary", ""))[:100] or None

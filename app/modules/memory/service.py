@@ -632,18 +632,24 @@ def merge_memories(user_id: UUID, req: MemoryMergeRequest) -> MemoryMergeRespons
 # ── 回填实体/主题 ──────────────────────────────────────────
 
 def backfill_entities(user_id: UUID, *, limit: int = 50) -> dict:
-    """回填已有记忆的实体/主题/摘要。"""
-    from sqlalchemy import select as sa_select, update as sa_update, text
+    """回填已有记忆的实体/主题/摘要。
+
+    定位条件：entities 与 topics 同时为空数组的记忆（含已归档）。
+    """
+    from sqlalchemy import func, or_, select as sa_select, update as sa_update
     from app.modules.memory.models import memories
     from app.shared import db
 
     engine = db.get_engine()
     with engine.connect() as conn:
+        # PG ARRAY 判空：cardinality=0 即长度为 0
+        empty_entities = func.coalesce(func.cardinality(memories.c.entities), 0) == 0
+        empty_topics = func.coalesce(func.cardinality(memories.c.topics), 0) == 0
         rows = conn.execute(
             sa_select(memories.c.id, memories.c.user_query, memories.c.ai_response)
             .where(memories.c.user_id == user_id)
-            .where(memories.c.entities == "{}")
-            .where(memories.c.is_archived == False)  # noqa: E712
+            .where(empty_entities)
+            .where(empty_topics)
             .order_by(memories.c.created_at.desc())
             .limit(limit)
         ).all()
@@ -655,6 +661,10 @@ def backfill_entities(user_id: UUID, *, limit: int = 50) -> dict:
             entities, topics, summary = extract_entities_and_topics(
                 row.user_query, row.ai_response
             )
+            # 抽取仍为空则视为失败，避免把空值再次写回
+            if not entities and not topics:
+                failed += 1
+                continue
             with engine.begin() as conn:
                 conn.execute(
                     sa_update(memories)
@@ -665,7 +675,7 @@ def backfill_entities(user_id: UUID, *, limit: int = 50) -> dict:
         except Exception:  # noqa: BLE001
             failed += 1
 
-    return {"processed": processed, "failed": failed}
+    return {"scanned": len(rows), "processed": processed, "failed": failed}
 
 
 # ── 清理配置 ──────────────────────────────────────────────
