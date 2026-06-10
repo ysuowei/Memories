@@ -222,8 +222,8 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick }) => {
     setRelatedMemories([]);
 
     try {
-      // 搜索包含该实体/主题的记忆
-      const filters: MemoryFilters = { is_archived: false, limit: 50 };
+      // 搜索包含该实体/主题的记忆（包括已归档）
+      const filters: MemoryFilters = { limit: 50 };
       const result = await listMemories(filters);
 
       // 过滤出真正相关的
@@ -487,6 +487,7 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick }) => {
                         <Tag color="blue">
                           {dayjs(mem.created_at).format('YYYY-MM-DD HH:mm')}
                         </Tag>
+                        {mem.is_archived && <Tag color="default">已归档</Tag>}
                         {mem.entities.map((e: string) => (
                           <Tag key={e} color={e === selectedNode?.label ? 'orange' : 'default'}>
                             {e}

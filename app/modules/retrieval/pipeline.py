@@ -60,6 +60,7 @@ def _build_cached_memories(
                     relevance_score=1.0,  # 缓存记忆强制高相关
                     final_score=1.0 * decayed,
                     created_at=created_at,
+                    is_archived=cd.get("is_archived", False),
                 )
             )
         except (KeyError, ValueError) as exc:
@@ -138,6 +139,7 @@ def run(req: RetrieveQuery, *, exclude_ids: set[UUID] | None = None) -> list[Ret
             relevance_score=rel,
             final_score=final,
             created_at=mem["created_at"],
+            is_archived=mem.get("is_archived", False),
         )
         for mem, rel, final in enriched
     ]

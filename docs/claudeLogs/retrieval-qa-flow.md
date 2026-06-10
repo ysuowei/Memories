@@ -7,7 +7,10 @@
 4. [多阶段检索流水线](#多阶段检索流水线)
 5. [Prompt 构建](#prompt-构建)
 6. [数据回写](#数据回写)
-7. [性能优化](#性能优化)
+7. [归档记忆检索](#归档记忆检索)
+8. [Markdown 导入](#markdown-导入)
+9. [知识图谱](#知识图谱)
+10. [性能优化](#性能优化)
 
 ---
 
@@ -20,10 +23,12 @@
 │  │  1. 用户输入消息                                                       │ │
 │  │  2. 流式/非流式渲染响应 (SSE)                                          │ │
 │  │  3. 显示检索到的记忆来源                                               │ │
+│  │  4. Markdown 文档导入                                                 │ │
+│  │  5. 知识图谱可视化                                                     │ │
 │  └───────────────────────────────────────────────────────────────────────┘ │
 └─────────────────────────────────────┬───────────────────────────────────────┘
                                       │
-                                      │ POST /chat
+                                      ├─ POST /chat
                                       │
 ┌─────────────────────────────────────▼───────────────────────────────────────┐
 │                      FastAPI 路由层 (chat/router.py)                       │
@@ -65,19 +70,19 @@
 │  │  0. Redis 缓存查询 (并行)                                              │ │
 │  │  1. 向量嵌入生成 (并行)                                                │ │
 │  │  2. Milvus 粗召回 (cosine 相似度)                                     │ │
-│  │  3. PG 回查完整数据                                                   │ │
+│  │  3. PG 回查完整数据 (含 is_archived 状态)                             │ │
 │  │  4. Reranker 精排 (交叉编码器)                                        │ │
 │  │  5. 过滤层 (filters.apply)                                            │ │
 │  │  6. 时间衰减打分 + 排序 + 截断                                         │ │
-│  │  7. 合并缓存与向量结果                                                │ │
+│  │  7. 合并缓存与向量结果 (归档记忆正常参与)                             │ │
 │  └───────────────────────────────────────────────────────────────────────┘ │
 └─────────────────────────────────────┬───────────────────────────────────────┘
                                       │
 ┌─────────────────────────────────────▼───────────────────────────────────────┐
 │                 数据层 (PG + Milvus + Redis)                              │
 │  ┌───────────────────────────────────────────────────────────────────────┐ │
-│  │  • memories 表 (结构化记忆)                                           │ │
-│  │  • Milvus collection (向量索引)                                       │ │
+│  │  • memories 表 (结构化记忆 + is_archived 标记)                        │ │
+│  │  • Milvus collection (向量索引 - 无归档状态)                         │ │
 │  │  • Redis (当前会话最近记忆缓存)                                      │ │
 │  └───────────────────────────────────────────────────────────────────────┘ │
 └─────────────────────────────────────────────────────────────────────────────┘
@@ -157,7 +162,7 @@ def generate_step_stream(messages: list[ChatMessage], *, model: str | None) -> I
 ### Step 4: Writeback (数据回写)
 ```python
 def writeback_step(
-    *, user_id: UUID, session_id: UUID, user_message: str, ai_reply: str,
+    *, user_id: UUID, session_id: UUID, user_message: str, ai_response: str,
 ) -> MemoryResponse:
     # 保存记忆（PG + Milvus + Redis 三写）
     memory = save_memory(MemoryCreate(...))
@@ -174,22 +179,24 @@ def writeback_step(
 
 ```
 用户查询
-  │
-  ├─ [并行]───────────────────┐
-  │                           │
-  ├─ Redis 缓存查询          ├─ 当前会话最近 N 条记忆
-  │                           │
-  └─ Embedding API 调用      └─ 查询文本向量化
+      │
+      ├─ [并行]──────────────────┐
+      │                           │
+      ├─ Redis 缓存查询          ├─ 当前会话最近 N 条记忆
+      │                           │
+      └─ Embedding API 调用      └─ 查询文本向量化
                               │
               ┌───────────────┴───────────────┐
               │  Milvus 粗召回               │
               │  (user_id + session_id 过滤) │
               │  cosine 相似度 Top 50-100  │
+              │  【归档记忆正常参与召回】      │
               └───────────────┬───────────────┘
                               │
               ┌───────────────┴───────────────┐
               │  PG 回查完整数据              │
-              │  (获取 entities/topics/等)  │
+              │  (获取 entities/topics/      │
+              │   is_archived 等)            │
               └───────────────┬───────────────┘
                               │
               ┌───────────────┴───────────────┐
@@ -204,7 +211,8 @@ def writeback_step(
               │  2. 旧记忆时间过滤 (>1年且<0.85)│
               │  3. exclude_ids 去重         │
               │  4. 内容去重 (>0.9 相似度)    │
-              │  5. 矛盾冲突解决 (保留最新)  │
+              │  5. 冲突解决 (保留最新)      │
+              │  【归档记忆不被过滤】           │
               └───────────────┬───────────────┘
                               │
               ┌───────────────┴───────────────┐
@@ -222,7 +230,8 @@ def writeback_step(
               │  Top K 截断 (默认 3-8)       │
               └───────────────────────────────┘
                               │
-                        [RetrievedMemory 列表]
+                    [RetrievedMemory 列表]
+                    (含 is_archived 标记)
 ```
 
 ### 性能优化亮点
@@ -265,6 +274,7 @@ def build_messages(user_message: str, retrieved: list[RetrievedMemory]) -> list[
 - 按 `final_score` 降序排列
 - 不超过上下文窗口限制
 - 标注来源记忆的 relevance_score
+- 归档记忆正常参与注入，UI 会显示 [已归档] 标记
 
 ---
 
@@ -286,16 +296,18 @@ def build_messages(user_message: str, retrieved: list[RetrievedMemory]) -> list[
       │     ├─ 弱关键词: +0.2
       │     ├─ 实体≥3: +0.3
       │     ├─ 强情感+感叹号: +0.2
-      │     └─ is_pinned: +0.5
+      │     ├─ is_pinned: +0.5
       │     └─ clamp(0, 1)
       │
       ├─ 3. 向量嵌入 (Embedding API)
       │
       ├─ 4. PostgreSQL 写入
       │     └─ memories 表
+      │         (is_archived 默认 false)
       │
       ├─ 5. Milvus 写入
       │     └─ id + vector + user_id + session_id + importance
+      │         (不存 is_archived)
       │
       └─ 6. Redis 缓存推送
             └─ 当前会话最近记忆
@@ -312,17 +324,109 @@ update_session_title_if_empty(session_id, user_message):
 
 ---
 
+## 归档记忆检索
+
+### 设计原则
+- **归档记忆完全开放检索** (方案 A)
+- 归档状态仅作为 UI 标记，不影响检索流程
+- Milvus 中不存储归档状态，减少向量索引复杂度
+- PG 回查时获取 `is_archived` 状态，随 RetrievedMemory 返回
+
+### 归档/取消归档操作
+```python
+# 批量归档
+POST /memories/batch-archive
+body: {"memory_ids": ["uuid1", "uuid2"]}
+
+# 批量取消归档
+POST /memories/batch-unarchive
+body: {"memory_ids": ["uuid1", "uuid2"]}
+```
+
+### 列表查询时的归档过滤
+```python
+GET /memories?is_archived=true    # 仅查看已归档
+GET /memories?is_archived=false   # 仅查看未归档
+GET /memories                     # 默认：仅未归档 (None → false)
+```
+
+---
+
+## Markdown 导入
+
+### 功能概述
+- 支持上传 `.md` 文件或直接输入 Markdown 内容
+- 可选择按标题自动分割为多条记忆
+- 导入的记忆自动标记为 `is_archived=true`
+- 自动提取实体、主题、计算重要性
+
+### API 端点
+```python
+POST /memories/import-markdown
+body: {
+  "content": "# 标题\n\n内容...",
+  "source_name": "文档名称",
+  "auto_split": true
+}
+
+response: {
+  "imported_count": 5,
+  "session_id": "uuid"
+}
+```
+
+### 分割规则 (`_split_markdown_by_headings`)
+- 按 `#`、`##`、`###` 等标题分割
+- 每个段落作为一条独立记忆
+- `user_query` 存储标题，`ai_response` 存储内容
+- 创建专门的会话用于导入的文档
+
+---
+
+## 知识图谱
+
+### 数据来源
+从所有记忆的 `entities` 和 `topics` 字段构建：
+- **实体节点** (entities): 人名、地名、产品名等
+- **主题节点** (topics): 概念、分类、标签等
+- **边**: 记忆与实体/主题的关联
+
+### API 端点
+```python
+GET /memories/graph?limit=200&min_importance=0.3
+
+response: {
+  "nodes": [
+    {"id": "entity:Python", "label": "Python", "type": "entity", "importance": 0.8},
+    {"id": "topic:编程", "label": "编程", "type": "topic", "importance": 0.7}
+  ],
+  "edges": [
+    {"source": "memory:uuid1", "target": "entity:Python", "weight": 1},
+    {"source": "memory:uuid1", "target": "topic:编程", "weight": 1}
+  ]
+}
+```
+
+### 交互功能
+- 点击节点可筛选相关记忆
+- 显示关联强度和重要性
+- 支持按重要性过滤节点
+
+---
+
 ## 过滤层详解
 
 ### 5 层过滤规则 (retrieval/filters.py)
 
 | 层级 | 规则 | 阈值 |
 |------|------|-----|
-| 1. 相似度阈值 | 丢弃 rerank 分低于阈值的记忆 | `RERANKER_SCORE_THRESHOLD` (默认 0.6) |
-| 2. 旧记忆过滤 | >1年 且 相似度<0.85 → 丢弃 | 365天, 0.85 |
+| 1. 相似度阈值 | 过滤 rerank 分低于阈值的记忆 | `RERANKER_SCORE_THRESHOLD` (默认 0.6) |
+| 2. 旧记忆过滤 | >1年 且 相似度 < 0.85 → 过滤 | 365天, 0.85 |
 | 3. exclude_ids | 避免当前会话重复注入记忆 | 传入 set |
-| 4. 内容去重 | 相似度>0.9 → 保留最新一条 | 0.9 |
-| 5. 冲突解决 | 同一问题矛盾回答 → 保留最新 | 问题相似度>0.85视为同一 |
+| 4. 内容去重 | 相似度 > 0.9 → 保留最新一条 | 0.9 |
+| 5. 冲突解决 | 同一问题矛盾回答 → 保留最新 | 问题相似度 > 0.85 视为同一 |
+
+**注意**: 归档记忆不会被专门过滤，与普通记忆按相同规则处理。
 
 ---
 
@@ -340,14 +444,17 @@ update_session_title_if_empty(session_id, user_message):
  │            │               │               │                ├─Embedding─>│              │
  │            │               │               │                │<─返回──────┤              │
  │            │               │               │                ├─Milvus搜索>│              │
+ │            │               │               │                │  (含归档)  │              │
  │            │               │               │                │<─返回──────┤              │
  │            │               │               │                ├─PG回查────>│              │
+ │            │               │               │                │  (is_archived)            │
  │            │               │               │                │<─返回──────┤              │
  │            │               │               │                ├─Rerank────>│              │
  │            │               │               │                │<─返回──────┤              │
  │            │               │               │                ├─过滤───────┤              │
  │            │               │               │                ├─合并排序───┤              │
  │            │               │               │<─返回记忆───────┤            │              │
+ │            │               │               │  (含已归档)    │            │              │
  │            │               │               ├─build_step─────┤            │              │
  │            │               │               ├─generate_step─>│            │              │
  │            │               │<─SSE流开始────┤                │            │              │
@@ -371,10 +478,10 @@ update_session_title_if_empty(session_id, user_message):
 |--------|---------|-------|------|
 | 粗召回数量 | `RETRIEVAL_COARSE_TOP_N` | 50-100 | Milvus 召回数量 |
 | 最终数量 | `RETRIEVAL_TOP_K` | 3-8 | 最终注入记忆数 |
-| Rerank 阈值 | `RERANKER_SCORE_THRESHOLD` | 0.6 | 低于此值丢弃 |
+| Rerank 阈值 | `RERANKER_SCORE_THRESHOLD` | 0.6 | 低于此值过滤 |
 | 旧记忆阈值 | `RETRIEVAL_OLD_MEMORY_THRESHOLD` | 0.85 | 旧记忆需达此相似度 |
-| 去重阈值 | `RETRIEVAL_DEDUP_THRESHOLD` | 0.9 | 内容相似度高于此值去重 |
-| 时间衰减天数 | `RETRIEVAL_TIME_DECAY_DAYS` | 365 | 超过此天视为旧记忆 |
+| 去重阈值 | `RETRIEVAL_DEDUP_THRESHOLD` | 0.9 | 内容相似度超过此值去重 |
+| 时间衰减天数 | `RETRIEVAL_TIME_DECAY_DAYS` | 365 | 超过此天数视为旧记忆 |
 | 流式默认 | `LLM_STREAM_ENABLED` | true | 默认是否流式响应 |
 | 模型白名单 | `LLM_ALLOWED_MODELS` | - | 可用模型 CSV 列表 |
 
@@ -382,12 +489,22 @@ update_session_title_if_empty(session_id, user_message):
 
 ## 相关文件
 
+### 检索与问答
 - `app/modules/chat/router.py` - API 路由
 - `app/modules/chat/service.py` - 业务编排
 - `app/modules/chat/chain.py` - RAG 四步链
 - `app/modules/retrieval/service.py` - 检索服务入口
 - `app/modules/retrieval/pipeline.py` - 检索流水线
 - `app/modules/retrieval/filters.py` - 过滤规则
+
+### 记忆管理
+- `app/modules/memory/router.py` - 记忆 CRUD + 导入 + 知识图谱
+- `app/modules/memory/service.py` - 业务逻辑
+- `app/modules/memory/repository.py` - 数据访问
+- `app/modules/memory/cache.py` - Redis 缓存
+
+### 其他
+- `app/modules/export/router.py` - 导出功能
 - `docs/claudeLogs/backend-modules.md` - 后端模块详解
 - `docs/claudeLogs/data-models-and-flow.md` - 数据模型与流
 
@@ -400,7 +517,11 @@ update_session_title_if_empty(session_id, user_message):
 3. **性能优先** - 并行查询 + Redis 缓存 + 各阶段短路
 4. **用户体验** - 支持流式响应 + 检索来源透明化
 5. **可观测性** - 各阶段耗时打点、DEBUG 日志
+6. **归档即标记** - 归档记忆完全开放检索，仅作 UI 区分
+7. **模块化** - Markdown 导入、知识图谱等功能独立实现
 
 ---
 
 *文档生成日期: 2026-06-10*
+*最后更新: 归档记忆检索 + Markdown 导入 + 知识图谱*
+

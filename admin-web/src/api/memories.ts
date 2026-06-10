@@ -11,6 +11,8 @@ import {
   CleanupConfig,
   KnowledgeGraphResponse,
   ExportRequest,
+  MarkdownImportRequest,
+  MarkdownImportResponse,
 } from '@/types/api';
 
 export const listMemories = async (filters?: MemoryFilters): Promise<MemoryListResponse> => {
@@ -135,3 +137,8 @@ export function downloadBlob(blob: Blob, filename: string): void {
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 0);
 }
+
+export const importMarkdown = async (req: MarkdownImportRequest): Promise<MarkdownImportResponse> => {
+  const response = await apiClient.post<MarkdownImportResponse>('/memories/import-markdown', req);
+  return response.data;
+};

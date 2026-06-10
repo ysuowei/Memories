@@ -48,6 +48,7 @@ def insert_pg(
     entities: list[str],
     topics: list[str],
     importance_score: float,
+    is_archived: bool = False,
 ) -> dict[str, Any]:
     new_id = uuid.uuid4()
     engine = db.get_engine()
@@ -64,6 +65,7 @@ def insert_pg(
                 entities=entities,
                 topics=topics,
                 importance_score=importance_score,
+                is_archived=is_archived,
             )
         )
         row = conn.execute(select(memories).where(memories.c.id == new_id)).one()
@@ -116,7 +118,7 @@ def list_by_session(session_id: UUID) -> list[dict[str, Any]]:
 def get_many(memory_ids: list[UUID]) -> list[dict[str, Any]]:
     """按 memory_ids 批量取记忆。返回顺序按入参 memory_ids 对齐，缺失项被丢弃。
 
-    任务 3.1.2：过滤已归档记忆（is_archived=true）。
+    注意：不再过滤已归档记忆，归档记忆也会参与检索。
     """
     if not memory_ids:
         return []
@@ -125,7 +127,6 @@ def get_many(memory_ids: list[UUID]) -> list[dict[str, Any]]:
         rows = conn.execute(
             select(memories)
             .where(memories.c.id.in_(memory_ids))
-            .where(memories.c.is_archived == False)  # noqa: E712
         ).all()
     by_id: dict[UUID, dict[str, Any]] = {r._mapping["id"]: dict(r._mapping) for r in rows}
     return [by_id[mid] for mid in memory_ids if mid in by_id]
@@ -548,13 +549,15 @@ def batch_delete(memory_ids: list[UUID], user_id: UUID) -> tuple[int, list[UUID]
 def get_entities_topics_for_graph(
     user_id: UUID, *, limit: int = 200, min_importance: float = 0.3
 ) -> list[dict[str, Any]]:
-    """获取用户记忆的 entities/topics 数据（用于构建知识图谱）。"""
+    """获取用户记忆的 entities/topics 数据（用于构建知识图谱）。
+
+    注意：包含已归档记忆。
+    """
     engine = db.get_engine()
     with engine.connect() as conn:
         rows = conn.execute(
             select(memories.c.id, memories.c.entities, memories.c.topics)
             .where(memories.c.user_id == user_id)
-            .where(memories.c.is_archived == False)  # noqa: E712
             .where(memories.c.importance_score >= min_importance)
             .order_by(memories.c.importance_score.desc())
             .limit(limit)

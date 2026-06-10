@@ -33,6 +33,7 @@ class MemoryResponse(BaseModel):
     topics: list[str] = Field(default_factory=list)
     importance_score: float = 0.5
     created_at: datetime
+    is_archived: bool = False
 
 
 class MemoryUpdate(BaseModel):
@@ -121,6 +122,21 @@ class CleanupConfigResponse(BaseModel):
     auto_archive_enabled: bool = False
     importance_threshold: float = 0.3
     age_days: int = 365
+
+
+# ── Markdown 导入 ──────────────────────────────────────────────
+
+class MarkdownImportRequest(BaseModel):
+    """Markdown 文档导入请求。"""
+    content: str = Field(..., min_length=1, description="Markdown 文档内容")
+    source_name: str = Field(..., min_length=1, description="文档名称，用于标识来源")
+    auto_split: bool = Field(default=True, description="是否按标题自动分割为多条记忆")
+
+
+class MarkdownImportResponse(BaseModel):
+    """Markdown 导入响应。"""
+    imported_count: int
+    memories: list[MemoryResponse]
 
 
 # ── 知识图谱 ──────────────────────────────────────────────

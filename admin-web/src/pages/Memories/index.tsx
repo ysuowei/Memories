@@ -6,7 +6,7 @@ import {
 import {
   SearchOutlined, DeleteOutlined, InboxOutlined, FolderOpenOutlined, MergeCellsOutlined,
   SettingOutlined, StarOutlined, StarFilled,
-  ApartmentOutlined, UnorderedListOutlined,
+  ApartmentOutlined, UnorderedListOutlined, ImportOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -16,6 +16,7 @@ import { MemoryDetail } from './MemoryDetail';
 import { CleanupConfig } from './CleanupConfig';
 import { MergeModal } from './MergeModal';
 import { KnowledgeGraph } from './KnowledgeGraph';
+import { ImportMarkdownModal } from './ImportMarkdownModal';
 import { ExportButton } from './components/ExportButton';
 
 const { Search } = Input;
@@ -34,6 +35,7 @@ export const Memories: React.FC = () => {
   const [detailId, setDetailId] = useState<string | null>(null);
   const [showConfig, setShowConfig] = useState(false);
   const [showMerge, setShowMerge] = useState(false);
+  const [showImport, setShowImport] = useState(false);
   const [activeTab, setActiveTab] = useState('list');
 
   const isViewingArchived = filters.is_archived === true;
@@ -245,6 +247,9 @@ export const Memories: React.FC = () => {
           </Col>
           <Col>
             <Space>
+              <Tooltip title="导入 Markdown">
+                <Button icon={<ImportOutlined />} onClick={() => setShowImport(true)}>导入</Button>
+              </Tooltip>
               <ExportButton
                 source={toolbarSource}
                 label={toolbarLabel}
@@ -315,6 +320,14 @@ export const Memories: React.FC = () => {
       <MemoryDetail memoryId={detailId} onClose={() => setDetailId(null)} />
       <CleanupConfig open={showConfig} onClose={() => setShowConfig(false)} />
       <MergeModal open={showMerge} onClose={() => setShowMerge(false)} />
+      <ImportMarkdownModal
+        open={showImport}
+        onClose={() => setShowImport(false)}
+        onSuccess={() => {
+          // 导入成功后，刷新列表（查看已归档）
+          setFilters({ is_archived: true });
+        }}
+      />
     </div>
   );
 };

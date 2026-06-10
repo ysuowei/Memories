@@ -164,6 +164,18 @@ export interface KnowledgeGraphResponse {
   edges: GraphEdge[];
 }
 
+// Markdown 导入
+export interface MarkdownImportRequest {
+  content: string;
+  source_name: string;
+  auto_split?: boolean;
+}
+
+export interface MarkdownImportResponse {
+  imported_count: number;
+  memories: Memory[];
+}
+
 // 导出（与后端 app/modules/export/schemas.py 对应）
 export type ExportFormat = 'markdown' | 'json';
 

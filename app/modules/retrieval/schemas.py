@@ -28,3 +28,4 @@ class RetrievedMemory(BaseModel):
     relevance_score: float       # 来自重排的 0~1 分数
     final_score: float           # relevance_score × decayed_importance
     created_at: datetime
+    is_archived: bool = False    # 是否已归档

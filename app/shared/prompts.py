@@ -98,8 +98,9 @@ def format_docs(memories: list[RetrievedMemory]) -> str:
         return ""
     lines: list[str] = ["【相关历史记忆】"]
     for i, m in enumerate(memories, start=1):
+        archived_label = " [已归档]" if m.is_archived else ""
         lines.append(
-            f"[#{i} 相关性={m.relevance_score:.2f} 重要性={m.importance_score:.2f}]"
+            f"[#{i}{archived_label} 相关性={m.relevance_score:.2f} 重要性={m.importance_score:.2f}]"
         )
         if m.summary:
             lines.append(f"摘要: {m.summary}")

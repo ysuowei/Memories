@@ -26,6 +26,8 @@ from app.modules.memory.schemas import (
     GraphEdge,
     GraphNode,
     KnowledgeGraphResponse,
+    MarkdownImportRequest,
+    MarkdownImportResponse,
     MemoryCreate,
     MemoryListQuery,
     MemoryListResponse,
@@ -149,6 +151,7 @@ def save_memory(req: MemoryCreate) -> MemoryResponse:
         summary=row["summary"],
         importance_score=row["importance_score"],
         created_at=row["created_at"],
+        is_archived=row.get("is_archived", False),
     )
 
     return MemoryResponse(
@@ -163,6 +166,7 @@ def save_memory(req: MemoryCreate) -> MemoryResponse:
         topics=list(row["topics"]),
         importance_score=row["importance_score"],
         created_at=row["created_at"],
+        is_archived=row.get("is_archived", False),
     )
 
 
@@ -192,6 +196,7 @@ def get_memory(memory_id: UUID, user_id: UUID) -> MemoryResponse | None:
         topics=list(row["topics"]),
         importance_score=row["importance_score"],
         created_at=row["created_at"],
+        is_archived=row.get("is_archived", False),
     )
 
 
@@ -276,6 +281,7 @@ def update_memory(
         topics=list(row["topics"]),
         importance_score=row["importance_score"],
         created_at=row["created_at"],
+        is_archived=row.get("is_archived", False),
     )
 
 
@@ -467,6 +473,7 @@ def semantic_search(user_id: UUID, req: SemanticSearchRequest) -> SemanticSearch
                 summary=r.summary,
                 importance_score=r.importance_score,
                 created_at=r.created_at,
+                is_archived=r.is_archived,
             ),
             relevance_score=r.relevance_score,
         ))
@@ -515,6 +522,7 @@ def _row_to_response(row: dict) -> MemoryResponse:
         topics=list(row["topics"]),
         importance_score=row["importance_score"],
         created_at=row["created_at"],
+        is_archived=row.get("is_archived", False),
     )
 
 
@@ -736,3 +744,114 @@ def build_knowledge_graph(
     ]
 
     return KnowledgeGraphResponse(nodes=nodes, edges=edges)
+
+
+# ── Markdown 导入 ──────────────────────────────────────────────
+
+def _split_markdown_by_headings(content: str) -> list[tuple[str, str]]:
+    """按标题分割 Markdown 内容。"""
+    import re
+
+    # 匹配 # 开头的标题行
+    heading_pattern = re.compile(r'^(#{1,6})\s+(.+)$', re.MULTILINE)
+
+    # 找到所有标题位置
+    matches = list(heading_pattern.finditer(content))
+
+    if not matches:
+        # 没有标题，整个作为一段
+        return [("文档内容", content.strip())]
+
+    parts = []
+    for i, match in enumerate(matches):
+        heading = match.group(2).strip()
+        start = match.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(content)
+        section_content = content[start:end].strip()
+        if section_content:
+            parts.append((heading, section_content))
+
+    return parts
+
+
+def import_markdown(user_id: UUID, req: MarkdownImportRequest) -> MarkdownImportResponse:
+    """导入 Markdown 文档为记忆（自动归档）。"""
+    # 创建一个临时会话用于导入
+    session_row = session_repo.create(user_id=user_id, title=f"导入: {req.source_name}")
+    session_id = session_row["id"]
+
+    imported_memories = []
+
+    if req.auto_split:
+        # 按标题分割
+        sections = _split_markdown_by_headings(req.content)
+        for heading, content in sections:
+            # 构造 user_query 和 ai_response
+            user_query = f"【{req.source_name}】{heading}"
+            ai_response = content
+
+            # 提取实体/主题
+            entities, topics, summary = extract_entities_and_topics(user_query, ai_response)
+            importance = score_importance(user_query, ai_response, entities)
+            vector = embeddings.embed(f"{user_query}\n{ai_response}")
+
+            # 插入到 PG（直接标记为已归档）
+            row = repository.insert_pg(
+                user_id=user_id,
+                session_id=session_id,
+                turn_id=repository.next_turn_id(session_id),
+                user_query=user_query,
+                ai_response=ai_response,
+                summary=summary,
+                entities=entities,
+                topics=topics,
+                importance_score=importance,
+                is_archived=True,
+            )
+
+            # 插入到 Milvus
+            repository.insert_vector(
+                memory_id=row["id"],
+                vector=vector,
+                user_id=user_id,
+                session_id=session_id,
+                importance_score=importance,
+            )
+
+            imported_memories.append(_row_to_response(row))
+    else:
+        # 整个文档作为一条记忆
+        user_query = f"【{req.source_name}】文档内容"
+        ai_response = req.content
+
+        entities, topics, summary = extract_entities_and_topics(user_query, ai_response)
+        importance = score_importance(user_query, ai_response, entities)
+        vector = embeddings.embed(f"{user_query}\n{ai_response}")
+
+        row = repository.insert_pg(
+            user_id=user_id,
+            session_id=session_id,
+            turn_id=repository.next_turn_id(session_id),
+            user_query=user_query,
+            ai_response=ai_response,
+            summary=summary,
+            entities=entities,
+            topics=topics,
+            importance_score=importance,
+            is_archived=True,
+        )
+
+        repository.insert_vector(
+            memory_id=row["id"],
+            vector=vector,
+            user_id=user_id,
+            session_id=session_id,
+            importance_score=importance,
+        )
+
+        imported_memories.append(_row_to_response(row))
+
+    return MarkdownImportResponse(
+        imported_count=len(imported_memories),
+        memories=imported_memories,
+    )

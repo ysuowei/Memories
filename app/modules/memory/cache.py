@@ -32,6 +32,7 @@ def push_recent(
     summary: str | None,
     importance_score: float,
     created_at: datetime,
+    is_archived: bool = False,
 ) -> None:
     """将新记忆推入会话的 Redis 缓存（LPUSH + LTRIM + EXPIRE）。
 
@@ -43,6 +44,7 @@ def push_recent(
         summary: 摘要（可选）
         importance_score: 重要性评分
         created_at: 创建时间
+        is_archived: 是否已归档
     """
     try:
         redis: Redis = database.get_redis()
@@ -55,6 +57,7 @@ def push_recent(
                 "summary": summary,
                 "importance_score": importance_score,
                 "created_at": created_at.isoformat(),
+                "is_archived": is_archived,
             },
             ensure_ascii=False,
         )

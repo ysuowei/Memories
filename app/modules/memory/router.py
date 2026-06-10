@@ -31,6 +31,8 @@ from app.modules.memory.schemas import (
     CleanupConfigResponse,
     CleanupConfigUpdate,
     KnowledgeGraphResponse,
+    MarkdownImportRequest,
+    MarkdownImportResponse,
     MemoryListQuery,
     MemoryListResponse,
     MemoryMergeRequest,
@@ -132,6 +134,16 @@ def backfill_entities(
     """回填已有记忆的实体/主题。"""
     user_id = current_user["user_id"]
     return service.backfill_entities(user_id, limit=limit)
+
+
+@router.post("/import-markdown", response_model=MarkdownImportResponse)
+def import_markdown(
+    req: MarkdownImportRequest,
+    current_user: dict = Depends(get_current_user),
+) -> MarkdownImportResponse:
+    """导入 Markdown 文档为记忆（自动归档）。"""
+    user_id = current_user["user_id"]
+    return service.import_markdown(user_id, req)
 
 
 @router.get("/cleanup-config", response_model=CleanupConfigResponse)
