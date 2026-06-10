@@ -533,6 +533,13 @@ def batch_archive_memories(user_id: UUID, memory_ids: list[UUID]) -> BatchOperat
     return BatchOperationResponse(success_count=count, failed_ids=failed)
 
 
+def batch_unarchive_memories(user_id: UUID, memory_ids: list[UUID]) -> BatchOperationResponse:
+    """批量取消归档记忆。"""
+    count = repository.batch_unarchive(memory_ids, user_id)
+    failed = memory_ids[count:] if count < len(memory_ids) else []
+    return BatchOperationResponse(success_count=count, failed_ids=failed)
+
+
 # ── 记忆合并 ──────────────────────────────────────────────
 
 def merge_memories(user_id: UUID, req: MemoryMergeRequest) -> MemoryMergeResponse:

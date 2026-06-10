@@ -23,6 +23,7 @@ interface MemoryState {
   clearSelection: () => void;
   batchDelete: () => Promise<void>;
   batchArchive: () => Promise<void>;
+  batchUnarchive: () => Promise<void>;
   updateMemory: (id: string, data: { importance_score?: number; is_pinned?: boolean }) => Promise<void>;
   deleteMemory: (id: string) => Promise<void>;
   loadCleanupConfig: () => Promise<void>;
@@ -99,6 +100,14 @@ export const useMemoryStore = create<MemoryState>((set, get) => ({
     const { selectedIds, loadMemories } = get();
     if (!selectedIds.length) return;
     await memoriesApi.batchArchive(selectedIds);
+    set({ selectedIds: [] });
+    await loadMemories();
+  },
+
+  batchUnarchive: async () => {
+    const { selectedIds, loadMemories } = get();
+    if (!selectedIds.length) return;
+    await memoriesApi.batchUnarchive(selectedIds);
     set({ selectedIds: [] });
     await loadMemories();
   },

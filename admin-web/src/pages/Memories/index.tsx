@@ -4,7 +4,7 @@ import {
   DatePicker, Select, Card, Row, Col, Tooltip, Badge, Tabs,
 } from 'antd';
 import {
-  SearchOutlined, DeleteOutlined, InboxOutlined, MergeCellsOutlined,
+  SearchOutlined, DeleteOutlined, InboxOutlined, FolderOpenOutlined, MergeCellsOutlined,
   SettingOutlined, StarOutlined, StarFilled,
   ApartmentOutlined, UnorderedListOutlined,
 } from '@ant-design/icons';
@@ -26,7 +26,7 @@ export const Memories: React.FC = () => {
     memories, total, filters, selectedIds, searchResults, isLoading, isSearching,
     setFilters, loadMemories, semanticSearch, clearSearch,
     toggleSelect, clearSelection,
-    batchDelete, batchArchive, updateMemory, deleteMemory,
+    batchDelete, batchArchive, batchUnarchive, updateMemory, deleteMemory,
   } = useMemoryStore();
 
   const [searchMode, setSearchMode] = useState<'keyword' | 'semantic'>('keyword');
@@ -35,6 +35,8 @@ export const Memories: React.FC = () => {
   const [showConfig, setShowConfig] = useState(false);
   const [showMerge, setShowMerge] = useState(false);
   const [activeTab, setActiveTab] = useState('list');
+
+  const isViewingArchived = filters.is_archived === true;
 
   useEffect(() => { loadMemories(); }, [filters]);
 
@@ -65,6 +67,11 @@ export const Memories: React.FC = () => {
     message.success('批量归档成功');
   };
 
+  const handleBatchUnarchive = async () => {
+    await batchUnarchive();
+    message.success('批量取消归档成功');
+  };
+
   const displayData: Memory[] = searchResults.length > 0
     ? searchResults.map((item: SemanticSearchItem) => item.memory)
     : memories;
@@ -84,10 +91,18 @@ export const Memories: React.FC = () => {
 
   const columns: ColumnsType<Memory> = [
     {
+      title: '状态',
+      dataIndex: 'is_archived',
+      width: 80,
+      render: (archived: boolean) => (
+        archived ? <Tag color="default">已归档</Tag> : null
+      ),
+    },
+    {
       title: '用户提问',
       dataIndex: 'user_query',
       ellipsis: true,
-      width: 250,
+      width: 230,
       render: (text: string, record: Memory) => (
         <a onClick={() => setDetailId(record.memory_id)}>{text}</a>
       ),
@@ -96,12 +111,12 @@ export const Memories: React.FC = () => {
       title: 'AI 回复',
       dataIndex: 'ai_response',
       ellipsis: true,
-      width: 300,
+      width: 280,
     },
     {
       title: '实体',
       dataIndex: 'entities',
-      width: 180,
+      width: 160,
       render: (entities: string[]) => (
         <Space size={[0, 4]} wrap>
           {(entities || []).slice(0, 3).map((e) => <Tag key={e} color="blue">{e}</Tag>)}
@@ -126,7 +141,7 @@ export const Memories: React.FC = () => {
     },
     {
       title: '操作',
-      width: 120,
+      width: 160,
       render: (_: unknown, record: Memory) => (
         <Space>
           <Tooltip title={record.is_pinned ? '取消标记' : '标记重要'}>
@@ -137,6 +152,33 @@ export const Memories: React.FC = () => {
               onClick={() => handlePin(record)}
             />
           </Tooltip>
+          {record.is_archived ? (
+            <Tooltip title="取消归档">
+              <Button
+                type="text"
+                size="small"
+                icon={<FolderOpenOutlined />}
+                onClick={async () => {
+                  toggleSelect(record.memory_id);
+                  await batchUnarchive();
+                  message.success('已取消归档');
+                }}
+              />
+            </Tooltip>
+          ) : (
+            <Tooltip title="归档">
+              <Button
+                type="text"
+                size="small"
+                icon={<InboxOutlined />}
+                onClick={async () => {
+                  toggleSelect(record.memory_id);
+                  await batchArchive();
+                  message.success('已归档');
+                }}
+              />
+            </Tooltip>
+          )}
           <Popconfirm title="确认删除？" onConfirm={() => { deleteMemory(record.memory_id); message.success('已删除'); }}>
             <Button type="text" size="small" danger icon={<DeleteOutlined />} />
           </Popconfirm>
@@ -166,7 +208,15 @@ export const Memories: React.FC = () => {
                 <Card style={{ marginBottom: 16 }}>
         <Row gutter={16} align="middle">
           <Col flex="auto">
-            <Space>
+            <Space wrap>
+              <Select
+                value={isViewingArchived ? 'archived' : 'active'}
+                onChange={(v) => setFilters({ is_archived: v === 'archived' ? true : undefined })}
+                style={{ width: 120 }}
+              >
+                <Select.Option value="active">活跃记忆</Select.Option>
+                <Select.Option value="archived">已归档</Select.Option>
+              </Select>
               <Select value={searchMode} onChange={setSearchMode} style={{ width: 120 }}>
                 <Select.Option value="keyword">关键词</Select.Option>
                 <Select.Option value="semantic">语义搜索</Select.Option>
@@ -214,8 +264,12 @@ export const Memories: React.FC = () => {
             <Popconfirm title={`确认删除 ${selectedIds.length} 条记忆？`} onConfirm={handleBatchDelete}>
               <Button size="small" danger icon={<DeleteOutlined />}>批量删除</Button>
             </Popconfirm>
-            <Button size="small" icon={<InboxOutlined />} onClick={handleBatchArchive}>批量归档</Button>
-            {selectedIds.length >= 2 && (
+            {isViewingArchived ? (
+              <Button size="small" icon={<FolderOpenOutlined />} onClick={handleBatchUnarchive}>批量取消归档</Button>
+            ) : (
+              <Button size="small" icon={<InboxOutlined />} onClick={handleBatchArchive}>批量归档</Button>
+            )}
+            {!isViewingArchived && selectedIds.length >= 2 && (
               <Button size="small" icon={<MergeCellsOutlined />} onClick={() => setShowMerge(true)}>合并</Button>
             )}
             <ExportButton

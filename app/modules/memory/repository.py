@@ -487,6 +487,22 @@ def batch_archive(memory_ids: list[UUID], user_id: UUID) -> int:
     return result.rowcount
 
 
+def batch_unarchive(memory_ids: list[UUID], user_id: UUID) -> int:
+    """批量取消归档记忆，返回成功数量。"""
+    if not memory_ids:
+        return 0
+    engine = db.get_engine()
+    with engine.begin() as conn:
+        result = conn.execute(
+            update(memories)
+            .where(memories.c.id.in_(memory_ids))
+            .where(memories.c.user_id == user_id)
+            .where(memories.c.is_archived == True)  # noqa: E712
+            .values(is_archived=False)
+        )
+    return result.rowcount
+
+
 def batch_delete(memory_ids: list[UUID], user_id: UUID) -> tuple[int, list[UUID]]:
     """批量删除记忆（PG + Milvus），返回 (成功数, 失败ID列表)。"""
     if not memory_ids:

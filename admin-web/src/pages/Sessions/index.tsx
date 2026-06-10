@@ -1,11 +1,25 @@
 import React, { useEffect } from 'react';
-import { List, Button, Card, Empty, Spin, message, Typography } from 'antd';
+import { List, Button, Card, Empty, Spin, message, Typography, Tooltip } from 'antd';
 import { PlusOutlined, ClockCircleOutlined } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
+import dayjs from 'dayjs';
 import { useSessionStore } from '@/stores/sessionStore';
+import type { Session } from '@/types/api';
 import './index.css';
 
 const { Text } = Typography;
+
+const formatFallbackTitle = (session: Session): string => {
+  const ts = session.updated_at || session.created_at;
+  if (!ts) return '未命名会话';
+  return `新会话 · ${dayjs(ts).format('MM-DD HH:mm')}`;
+};
+
+const resolveTitle = (session: Session): { text: string; isFallback: boolean } => {
+  const raw = session.title?.trim();
+  if (raw) return { text: raw, isFallback: false };
+  return { text: formatFallbackTitle(session), isFallback: true };
+};
 
 export const Sessions: React.FC = () => {
   const navigate = useNavigate();
@@ -67,31 +81,37 @@ export const Sessions: React.FC = () => {
         ) : (
           <List
             dataSource={sessions}
-            renderItem={(session) => (
-              <List.Item
-                key={session.session_id}
-                onClick={() => handleSessionClick(session.session_id)}
-                style={{ cursor: 'pointer' }}
-                className="session-item"
-              >
-                <List.Item.Meta
-                  title={
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <span>{session.metadata?.title || `会话 ${session.session_id.slice(0, 8)}`}</span>
-                      <Text type="secondary" style={{ fontSize: '12px' }}>
-                        <ClockCircleOutlined style={{ marginRight: '4px' }} />
-                        {formatTime(session.updated_at)}
-                      </Text>
-                    </div>
-                  }
-                  description={
-                    <Text type="secondary" style={{ fontSize: '12px' }}>
-                      创建于 {new Date(session.created_at).toLocaleString('zh-CN')}
-                    </Text>
-                  }
-                />
-              </List.Item>
-            )}
+            renderItem={(session) => {
+              const { text: titleText, isFallback } = resolveTitle(session);
+              const exactTime = dayjs(session.updated_at).format('YYYY-MM-DD HH:mm:ss');
+              return (
+                <List.Item
+                  key={session.session_id}
+                  onClick={() => handleSessionClick(session.session_id)}
+                  style={{ cursor: 'pointer' }}
+                  className="session-item"
+                >
+                  <List.Item.Meta
+                    title={
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span
+                          style={isFallback ? { color: '#8c8c8c', fontStyle: 'italic' } : undefined}
+                          title={isFallback ? '该会话尚未生成标题' : titleText}
+                        >
+                          {titleText}
+                        </span>
+                        <Tooltip title={exactTime}>
+                          <Text type="secondary" style={{ fontSize: '12px' }}>
+                            <ClockCircleOutlined style={{ marginRight: '4px' }} />
+                            {formatTime(session.updated_at)}
+                          </Text>
+                        </Tooltip>
+                      </div>
+                    }
+                  />
+                </List.Item>
+              );
+            }}
           />
         )}
       </Card>

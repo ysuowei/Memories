@@ -83,6 +83,56 @@ def touch_updated_at(session_id: UUID) -> None:
         )
 
 
+def update_title_if_empty(session_id: UUID, title: str) -> bool:
+    """幂等回填 session.title：仅当当前 title 为 NULL 或空串时写入。
+
+    Args:
+        session_id: 会话 ID
+        title: 已派生 / 截断好的标题
+
+    Returns:
+        True 表示实际写入；False 表示 session 不存在或已有非空 title。
+    """
+    engine = db.get_engine()
+    with engine.begin() as conn:
+        result = conn.execute(
+            sessions.update()
+            .where(sessions.c.id == session_id)
+            .where((sessions.c.title.is_(None)) | (sessions.c.title == ""))
+            .values(title=title)
+        )
+    return result.rowcount > 0
+
+
+def list_sessions_without_title(limit: int = 1000, offset: int = 0) -> list[dict[str, Any]]:
+    """扫描尚无 title（NULL 或空串）的会话，用于一次性回填脚本。"""
+    engine = db.get_engine()
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(sessions.c.id)
+            .where((sessions.c.title.is_(None)) | (sessions.c.title == ""))
+            .order_by(sessions.c.created_at)
+            .limit(limit)
+            .offset(offset)
+        ).all()
+    return [dict(r._mapping) for r in rows]
+
+
+def get_first_user_query(session_id: UUID) -> str | None:
+    """取该 session 中 turn_id 最小（首轮）的 user_query。"""
+    engine = db.get_engine()
+    with engine.connect() as conn:
+        row: Row | None = conn.execute(
+            select(memories.c.user_query)
+            .where(memories.c.session_id == session_id)
+            .order_by(memories.c.turn_id)
+            .limit(1)
+        ).one_or_none()
+    if row is None:
+        return None
+    return row._mapping["user_query"]
+
+
 def get_user_by_username(username: str) -> dict[str, Any] | None:
     """按 username 查询用户（任务 3.3.1，用于登录验证）。
 

@@ -104,6 +104,16 @@ def batch_archive(
     return service.batch_archive_memories(user_id, req.memory_ids)
 
 
+@router.post("/batch-unarchive", response_model=BatchOperationResponse)
+def batch_unarchive(
+    req: BatchOperationRequest,
+    current_user: dict = Depends(get_current_user),
+) -> BatchOperationResponse:
+    """批量取消归档记忆。"""
+    user_id = current_user["user_id"]
+    return service.batch_unarchive_memories(user_id, req.memory_ids)
+
+
 @router.post("/merge", response_model=MemoryMergeResponse)
 def merge_memories(
     req: MemoryMergeRequest,

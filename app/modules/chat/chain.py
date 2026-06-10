@@ -19,7 +19,7 @@ from app.modules.memory.service import save_memory
 from app.modules.retrieval.schemas import RetrievedMemory, RetrieveQuery
 from app.modules.retrieval.service import retrieve_memories
 from app.modules.session.schemas import SessionCreate
-from app.modules.session.service import create_session
+from app.modules.session.service import create_session, update_session_title_if_empty
 from app.shared import llm, prompts
 from app.shared.llm import ChatMessage
 
@@ -60,9 +60,12 @@ def generate_step_stream(messages: list[ChatMessage], *, model: str | None = Non
 def writeback_step(
     *, user_id: UUID, session_id: UUID, user_message: str, ai_reply: str,
 ) -> MemoryResponse:
-    return save_memory(MemoryCreate(
+    memory = save_memory(MemoryCreate(
         user_id=user_id,
         session_id=session_id,
         user_query=user_message,
         ai_response=ai_reply,
     ))
+    # 首轮回填 session.title（幂等：仅当 title 为空时写入；异常已在 service 内吞）
+    update_session_title_if_empty(session_id, user_message)
+    return memory

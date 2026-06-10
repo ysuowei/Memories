@@ -61,6 +61,11 @@ export const batchArchive = async (memoryIds: string[]): Promise<BatchOperationR
   return response.data;
 };
 
+export const batchUnarchive = async (memoryIds: string[]): Promise<BatchOperationResponse> => {
+  const response = await apiClient.post<BatchOperationResponse>('/memories/batch-unarchive', { memory_ids: memoryIds });
+  return response.data;
+};
+
 export const mergeMemories = async (req: MemoryMergeRequest): Promise<MemoryMergeResponse> => {
   const response = await apiClient.post<MemoryMergeResponse>('/memories/merge', req);
   return response.data;
