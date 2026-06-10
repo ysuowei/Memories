@@ -1,6 +1,6 @@
 import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { Card, Slider, InputNumber, Space, Spin, Empty, Row, Col, Typography, Input, Tag, Drawer, List, Badge, Tooltip } from 'antd';
-import { SearchOutlined, ZoomInOutlined, ZoomOutOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Card, Slider, InputNumber, Space, Spin, Empty, Row, Col, Typography, Input, Tag, Drawer, List, Badge, Tooltip, Button } from 'antd';
+import { SearchOutlined, ZoomInOutlined, ZoomOutOutlined, ReloadOutlined, SyncOutlined } from '@ant-design/icons';
 import { getKnowledgeGraph, listMemories } from '@/api/memories';
 import { GraphNode, GraphEdge, KnowledgeGraphResponse, MemoryFilters, Memory } from '@/types/api';
 import { ExportButton } from './components/ExportButton';
@@ -445,12 +445,23 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick }) => {
           </Space>
         </Col>
         <Col style={{ textAlign: 'right' }}>
-          <ExportButton
-            source={{ filters: { min_importance: minImportance, is_archived: false } }}
-            label="导出图谱"
-            defaultIncludeGraph
-            showGraphSwitch={false}
-          />
+          <Space>
+            <Tooltip title="重新加载图谱数据">
+              <Button
+                icon={<SyncOutlined spin={loading} />}
+                onClick={loadGraph}
+                loading={loading}
+              >
+                刷新图谱
+              </Button>
+            </Tooltip>
+            <ExportButton
+              source={{ filters: { min_importance: minImportance, is_archived: false } }}
+              label="导出图谱"
+              defaultIncludeGraph
+              showGraphSwitch={false}
+            />
+          </Space>
         </Col>
       </Row>
 

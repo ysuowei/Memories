@@ -385,32 +385,51 @@ response: {
 
 ## 知识图谱
 
-### 数据来源
-从所有记忆的 `entities` 和 `topics` 字段构建：
-- **实体节点** (entities): 人名、地名、产品名等
-- **主题节点** (topics): 概念、分类、标签等
-- **边**: 记忆与实体/主题的关联
+### 数据来源与构建逻辑 (`service.build_knowledge_graph`)
+
+```
+PG: memories 表
+  WHERE user_id = ? AND importance_score >= min_importance
+  ORDER BY importance_score DESC
+  LIMIT limit
+        │
+        ▼
+对每条记忆的 entities + topics：
+  ├─ 节点计数: node_counts[name] += 1
+  ├─ 节点类型: node_types[name] = "entity" | "topic"
+  └─ 共现边计数: 同一记忆内任意两个 tag 之间 +1
+        │
+        ▼
+  nodes = top 100 节点（按出现频率降序）
+  edges = top 300 共现边（两端节点都在 nodes 内）
+```
+
+**关键细节：**
+- 边的语义是**共现关系**（同一条记忆内），不是层级关系
+- 已归档记忆同样参与图谱构建（`get_entities_topics_for_graph` 不过滤 `is_archived`）
+- 节点 `weight` = 该 tag 出现的记忆数量；边 `weight` = 两 tag 共现的记忆数量
 
 ### API 端点
-```python
+```
 GET /memories/graph?limit=200&min_importance=0.3
+```
 
-response: {
-  "nodes": [
-    {"id": "entity:Python", "label": "Python", "type": "entity", "importance": 0.8},
-    {"id": "topic:编程", "label": "编程", "type": "topic", "importance": 0.7}
-  ],
-  "edges": [
-    {"source": "memory:uuid1", "target": "entity:Python", "weight": 1},
-    {"source": "memory:uuid1", "target": "topic:编程", "weight": 1}
-  ]
+响应结构：
+```python
+{
+  "nodes": [GraphNode(id=name, type="entity"|"topic", label=name, weight=count)],
+  "edges": [GraphEdge(source=tag1, target=tag2, weight=count)]
 }
 ```
 
-### 交互功能
-- 点击节点可筛选相关记忆
-- 显示关联强度和重要性
-- 支持按重要性过滤节点
+### 更新时机
+图谱**无缓存、无增量更新**——每次调用 `GET /memories/graph` 都实时重新查询 PG 构建。因此：
+- 新增/删除/更新记忆后，下次访问图谱页面自动反映最新状态
+- 性能瓶颈在 PG 查询（受 `limit` 参数控制上界）
+
+### 交互功能（前端 KnowledgeGraph 组件）
+- 点击节点 → 切换到记忆列表 Tab，按该 tag 关键词过滤
+- 支持 `min_importance` 滑块实时调整节点密度
 
 ---
 
