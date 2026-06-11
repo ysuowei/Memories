@@ -10,6 +10,44 @@
 
 ### 新增
 
+#### 后端 — 模型配置入库
+
+- **`migrations/0006_add_model_configs.sql`**：新增 `model_configs` 表
+  - 字段：`provider_type` ∈ {`llm`, `embedding`, `reranker`}、`name`、`base_url`、`api_key_encrypted`、`model_name`、`is_active`、`enabled`、`remark`
+  - 部分唯一索引保证同 `provider_type` 仅一条 `is_active=true`
+- **`app/modules/model_config/` 模块**
+  - `crypto.py` — Fernet 对称加密 api_key；密钥优先 `MODEL_CONFIG_FERNET_KEY`，未设置时由 `JWT_SECRET_KEY` 派生
+  - `repository.py` — 表 CRUD（按类型分组、激活切换、按名查询）
+  - `service.py` — `get_active_provider(provider_type)` 含 Redis 缓存（TTL 60s，写后失效）；`list_configs / create / update / activate / delete / test_connection`
+  - `router.py` — `/admin/model-configs` 全套 REST + `POST /test-connection`，要求管理员权限；响应中 api_key 始终脱敏（`sk-x...xxxx`）
+  - `seed.py` — 启动时若表为空，按 `.env` 的 `*_API_BASE_URL / *_API_KEY / *_MODEL` 自动种入 `default` 配置并设为 active
+- **`app/main.py`** — 注册 `/admin/model-configs` 路由 + lifespan 调用 `seed_from_env()`
+
+#### 前端 — 模型配置管理页
+
+- **`pages/ModelConfigs/index.tsx`**
+  - 三 Tab（LLM / 嵌入 / 重排），每类支持新建多条、激活切换、启用/禁用、编辑、删除、测试连接
+  - 创建/更新表单：Base URL / API Key / 模型名称 / 备注 / 启用 / 是否立即激活
+  - 编辑时 api_key 留空保持原值，避免明文回显
+- **`api/modelConfigs.ts`** — 完整封装 6 个端点
+- **`stores/authStore`、`Layout`** — `is_admin=true` 才显示「模型配置」菜单
+- **`App.tsx`** — `/model-configs` 路由
+
+### 变更
+
+- `app/shared/embeddings.py` / `reranker.py` / `llm.py`
+  - 不再硬读 `config.*_API_BASE_URL / *_API_KEY / *_MODEL`，改为运行时调用 `model_config.service.get_active_provider(...)`
+  - 嵌入缓存 key 携带「当前激活模型名」，激活模型变更时缓存自动隔离
+- `app/modules/chat/router.py` `GET /chat/models` — 数据源由 `LLM_ALLOWED_MODELS`(env CSV) 改为 DB 中 `provider_type=llm AND enabled=true` 的全部记录；默认值取激活配置
+- `app/modules/chat/service.py` `_resolve_model` — 白名单校验改读 DB
+- `app/shared/config.py` — 移除 `LLM_ALLOWED_MODELS` 常量；`*_API_BASE_URL / *_API_KEY / *_MODEL` 仅供首次启动种子使用
+- `.env` / `.env.example` — 增加 `MODEL_CONFIG_FERNET_KEY`；标注 `*_API_*` / `*_MODEL` 为「首启种子，运行时读 DB」
+
+### 升级须知
+
+- 升级后首次启动会自动按 `.env` 当前值种入三类 `default` 配置；之后修改请走 `/admin/model-configs` 管理界面，`.env` 修改不再生效
+- 生产环境强烈建议设置 `MODEL_CONFIG_FERNET_KEY`（生成方式：`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`），否则派生密钥会随 `JWT_SECRET_KEY` 变更而失效
+
 #### 后端 — 记忆管理能力
 
 - **实体/主题提取** (`app/modules/memory/extraction.py`)

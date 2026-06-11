@@ -1,6 +1,13 @@
 import React from 'react';
 import { Layout as AntLayout, Menu, Button, Space, Typography } from 'antd';
-import { MessageOutlined, LogoutOutlined, UserOutlined, UnorderedListOutlined, DatabaseOutlined } from '@ant-design/icons';
+import {
+  MessageOutlined,
+  LogoutOutlined,
+  UserOutlined,
+  UnorderedListOutlined,
+  DatabaseOutlined,
+  ApiOutlined,
+} from '@ant-design/icons';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuthStore } from '@/stores/authStore';
 import './index.css';
@@ -15,7 +22,7 @@ interface LayoutProps {
 export const Layout: React.FC<LayoutProps> = ({ children }) => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { username, logout } = useAuthStore();
+  const { username, isAdmin, logout } = useAuthStore();
 
   const handleLogout = () => {
     logout();
@@ -27,20 +34,30 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
       key: '/sessions',
       icon: <UnorderedListOutlined />,
       label: '会话列表',
-      onClick: () => navigate('/sessions')
+      onClick: () => navigate('/sessions'),
     },
     {
       key: '/chat',
       icon: <MessageOutlined />,
       label: '对话',
-      onClick: () => navigate('/chat')
+      onClick: () => navigate('/chat'),
     },
     {
       key: '/memories',
       icon: <DatabaseOutlined />,
       label: '记忆管理',
       onClick: () => navigate('/memories'),
-    }
+    },
+    ...(isAdmin
+      ? [
+          {
+            key: '/model-configs',
+            icon: <ApiOutlined />,
+            label: '模型配置',
+            onClick: () => navigate('/model-configs'),
+          },
+        ]
+      : []),
   ];
 
   // 智能匹配当前路由
@@ -48,6 +65,7 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
     if (location.pathname.startsWith('/chat')) return '/chat';
     if (location.pathname.startsWith('/sessions')) return '/sessions';
     if (location.pathname.startsWith('/memories')) return '/memories';
+    if (location.pathname.startsWith('/model-configs')) return '/model-configs';
     return location.pathname;
   };
 

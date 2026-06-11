@@ -25,29 +25,28 @@ class RerankedDoc:
     score: float
 
 
-def _require_key() -> str:
-    key = config.RERANKER_API_KEY
-    if not key:
-        raise ConfigError("RERANKER_API_KEY is not configured")
-    return key
-
-
 def rerank(query: str, docs: list[str], top_n: int | None = None) -> list[RerankedDoc]:
     if not query:
         raise ValueError("rerank() requires non-empty query")
     if not docs:
         return []
 
-    url = config.RERANKER_API_BASE_URL.rstrip("/") + "/rerank"
+    from app.modules.model_config import service as model_config_service
+
+    provider = model_config_service.get_active_provider("reranker")
+    if not provider.api_key:
+        raise ConfigError("active reranker api_key is empty")
+
+    url = provider.base_url.rstrip("/") + "/rerank"
     payload: dict[str, Any] = {
-        "model": config.RERANKER_MODEL,
+        "model": provider.model_name,
         "query": query,
         "documents": docs,
     }
     payload["top_n"] = top_n if top_n is not None else len(docs)
 
     headers = {
-        "Authorization": f"Bearer {_require_key()}",
+        "Authorization": f"Bearer {provider.api_key}",
         "Content-Type": "application/json",
     }
     try:

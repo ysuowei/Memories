@@ -57,10 +57,28 @@ def chat(
 def list_models(current_user: dict = Depends(get_current_user)) -> dict:
     """返回前端可选的 LLM 模型白名单 + 默认模型。
 
-    需登录访问，避免未授权探测。模型来源于 .env LLM_ALLOWED_MODELS（CSV）。
+    数据源：admin/model-configs（DB），enabled=true 的全部 LLM 配置构成白名单，
+    is_active=true 的那条作为默认。需登录访问。
     """
     _ = current_user
-    return {
-        "models": list(config.LLM_ALLOWED_MODELS),
-        "default": config.LLM_MODEL,
-    }
+    from app.modules.model_config import repository as mc_repo
+    from app.modules.model_config import service as mc_service
+
+    rows = mc_repo.list_by_type("llm", only_enabled=True)
+    models = []
+    seen: set[str] = set()
+    for row in rows:
+        name = row["model_name"]
+        if name in seen:
+            continue
+        seen.add(name)
+        models.append(name)
+
+    default = None
+    try:
+        default = mc_service.get_active_provider("llm").model_name
+    except Exception:  # noqa: BLE001
+        # 未激活时默认值返回 None；前端自行兜底
+        default = models[0] if models else None
+
+    return {"models": models, "default": default}

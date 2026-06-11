@@ -21,10 +21,14 @@ logger = logging.getLogger(__name__)
 
 
 def _resolve_model(requested: str | None) -> str | None:
-    """白名单校验：不在 LLM_ALLOWED_MODELS 内则忽略，回退到默认 LLM_MODEL。"""
+    """白名单校验：不在 DB 启用的 LLM 配置中则忽略，回退到 active 默认模型。"""
     if requested is None:
         return None
-    if requested in config.LLM_ALLOWED_MODELS:
+    from app.modules.model_config import repository as mc_repo
+
+    enabled_rows = mc_repo.list_by_type("llm", only_enabled=True)
+    allowed = {row["model_name"] for row in enabled_rows}
+    if requested in allowed:
         return requested
     logger.warning("requested model %r not in allowlist, falling back to default", requested)
     return None

@@ -37,10 +37,10 @@ _REDIS_TTL_SECONDS = 7 * 24 * 3600  # 7 天
 _stats = {"lru_hit": 0, "redis_hit": 0, "miss": 0}
 
 
-def _cache_key(text: str) -> str:
+def _cache_key(text: str, model: str) -> str:
     """嵌入缓存 key：model + sha256(text)。模型变更时缓存自动失效。"""
     h = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    return f"{config.EMBEDDING_MODEL}:{h}"
+    return f"{model}:{h}"
 
 
 def _lru_get(key: str) -> list[float] | None:
@@ -80,9 +80,9 @@ def _redis_put(key: str, vec: list[float]) -> None:
         logger.debug("redis embed cache put failed: %s", exc)
 
 
-def _cache_lookup(text: str) -> list[float] | None:
+def _cache_lookup(text: str, model: str) -> list[float] | None:
     """两级查询：LRU → Redis。命中后回填 LRU。"""
-    key = _cache_key(text)
+    key = _cache_key(text, model)
     vec = _lru_get(key)
     if vec is not None:
         _stats["lru_hit"] += 1
@@ -96,8 +96,8 @@ def _cache_lookup(text: str) -> list[float] | None:
     return None
 
 
-def _cache_store(text: str, vec: list[float]) -> None:
-    key = _cache_key(text)
+def _cache_store(text: str, vec: list[float], model: str) -> None:
+    key = _cache_key(text, model)
     _lru_put(key, vec)
     _redis_put(key, vec)
 
@@ -111,22 +111,30 @@ def get_cache_stats() -> dict[str, int]:
     return {**_stats, "hit_rate_pct": round(hits * 100 / total, 1)}
 
 
-def _require_key() -> str:
-    key = config.EMBEDDING_API_KEY
-    if not key:
-        raise ConfigError("EMBEDDING_API_KEY is not configured")
-    return key
+def _require_provider():
+    """惰性导入避免与 model_config 模块循环依赖。"""
+    from app.modules.model_config import service as model_config_service
+
+    return model_config_service.get_active_provider("embedding")
 
 
-def _post_embeddings(inputs: list[str]) -> list[list[float]]:
-    """单次远端请求；不分片，由 embed_batch 控制分片粒度。"""
-    url = config.EMBEDDING_API_BASE_URL.rstrip("/") + "/embeddings"
+def _post_embeddings(inputs: list[str]) -> tuple[list[list[float]], str]:
+    """单次远端请求；不分片，由 embed_batch 控制分片粒度。
+
+    Returns:
+        (vectors, model_name) — 调用方需要 model_name 用作缓存 key。
+    """
+    provider = _require_provider()
+    if not provider.api_key:
+        raise ConfigError("active embedding api_key is empty")
+
+    url = provider.base_url.rstrip("/") + "/embeddings"
     payload: dict[str, Any] = {
-        "model": config.EMBEDDING_MODEL,
+        "model": provider.model_name,
         "input": inputs,
     }
     headers = {
-        "Authorization": f"Bearer {_require_key()}",
+        "Authorization": f"Bearer {provider.api_key}",
         "Content-Type": "application/json",
     }
     try:
@@ -164,19 +172,23 @@ def _post_embeddings(inputs: list[str]) -> list[list[float]]:
                 "embeddings",
                 f"vector dim mismatch: expected {config.EMBEDDING_DIM}, got {len(vec)}",
             )
-    return vectors
+    return vectors, provider.model_name
 
 
 def embed(text: str) -> list[float]:
     """单条嵌入。命中缓存直接返回，否则远端调用并回写缓存。"""
     if not text:
         raise ValueError("embed() requires non-empty text")
-    cached = _cache_lookup(text)
+    # 先取 active model 名以构造缓存 key（避免命中其他模型缓存）
+    from app.modules.model_config import service as model_config_service
+
+    provider = model_config_service.get_active_provider("embedding")
+    cached = _cache_lookup(text, provider.model_name)
     if cached is not None:
         return cached
-    vec = _post_embeddings([text])[0]
-    _cache_store(text, vec)
-    return vec
+    vectors, model_name = _post_embeddings([text])
+    _cache_store(text, vectors[0], model_name)
+    return vectors[0]
 
 
 def embed_batch(texts: list[str]) -> list[list[float]]:
@@ -191,6 +203,10 @@ def embed_batch(texts: list[str]) -> list[list[float]]:
     if not texts:
         return []
 
+    from app.modules.model_config import service as model_config_service
+
+    active_model = model_config_service.get_active_provider("embedding").model_name
+
     # 先查缓存 + 批内去重
     results: list[list[float] | None] = [None] * len(texts)
     miss_text_to_indices: dict[str, list[int]] = {}
@@ -198,7 +214,7 @@ def embed_batch(texts: list[str]) -> list[list[float]]:
     for i, text in enumerate(texts):
         if not text:
             raise ValueError(f"embed_batch() requires non-empty text at index {i}")
-        cached = _cache_lookup(text)
+        cached = _cache_lookup(text, active_model)
         if cached is not None:
             results[i] = cached
         else:
@@ -211,13 +227,15 @@ def embed_batch(texts: list[str]) -> list[list[float]]:
     batch_size = max(1, config.EMBEDDING_BATCH_SIZE)
 
     new_vectors: list[list[float]] = []
+    used_model = active_model
     for i in range(0, len(unique_misses), batch_size):
         chunk = unique_misses[i : i + batch_size]
-        new_vectors.extend(_post_embeddings(chunk))
+        vectors, used_model = _post_embeddings(chunk)
+        new_vectors.extend(vectors)
 
     # 写回结果 + 写入缓存
     for text, vec in zip(unique_misses, new_vectors):
-        _cache_store(text, vec)
+        _cache_store(text, vec, used_model)
         for idx in miss_text_to_indices[text]:
             results[idx] = vec
 

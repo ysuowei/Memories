@@ -214,3 +214,59 @@ export interface Message {
   timestamp: string;
   isStreaming?: boolean;
 }
+
+// ── 模型配置（与后端 app/modules/model_config/schemas.py 对应） ──
+export type ProviderType = 'llm' | 'embedding' | 'reranker';
+
+export interface ModelConfig {
+  id: string;
+  provider_type: ProviderType;
+  name: string;
+  base_url: string;
+  api_key_masked: string;
+  model_name: string;
+  is_active: boolean;
+  enabled: boolean;
+  remark?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModelConfigListResponse {
+  items: ModelConfig[];
+  counts: Record<string, number>;
+}
+
+export interface ModelConfigCreate {
+  provider_type: ProviderType;
+  name: string;
+  base_url: string;
+  api_key: string;
+  model_name: string;
+  is_active?: boolean;
+  enabled?: boolean;
+  remark?: string;
+}
+
+export interface ModelConfigUpdate {
+  name?: string;
+  base_url?: string;
+  api_key?: string;
+  model_name?: string;
+  enabled?: boolean;
+  remark?: string;
+}
+
+export interface TestConnectionRequest {
+  config_id?: string;
+  provider_type?: ProviderType;
+  base_url?: string;
+  api_key?: string;
+  model_name?: string;
+}
+
+export interface TestConnectionResponse {
+  ok: boolean;
+  latency_ms?: number;
+  message?: string;
+}

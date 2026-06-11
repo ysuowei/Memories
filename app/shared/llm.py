@@ -27,11 +27,14 @@ class ChatMessage:
     content: str
 
 
-def _require_key() -> str:
-    key = config.get_llm_api_key()
-    if not key:
-        raise ConfigError("LLM_API_KEY (and EMBEDDING_API_KEY fallback) is not configured")
-    return key
+def _resolve_provider() -> tuple[str, str, str]:
+    """读取 active LLM 配置，返回 (base_url, api_key, default_model)。"""
+    from app.modules.model_config import service as model_config_service
+
+    provider = model_config_service.get_active_provider("llm")
+    if not provider.api_key:
+        raise ConfigError("active llm api_key is empty")
+    return provider.base_url, provider.api_key, provider.model_name
 
 
 def _build_payload(
@@ -39,11 +42,12 @@ def _build_payload(
     *,
     stream: bool,
     model: str | None,
+    default_model: str,
     max_tokens: int | None,
     temperature: float | None,
 ) -> dict:
     return {
-        "model": model or config.LLM_MODEL,
+        "model": model or default_model,
         "messages": [{"role": m.role, "content": m.content} for m in messages],
         "stream": stream,
         "max_tokens": max_tokens if max_tokens is not None else config.LLM_MAX_TOKENS,
@@ -51,9 +55,9 @@ def _build_payload(
     }
 
 
-def _headers() -> dict:
+def _headers(api_key: str) -> dict:
     return {
-        "Authorization": f"Bearer {_require_key()}",
+        "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
 
@@ -69,16 +73,22 @@ def chat_complete(
     if not messages:
         raise ValueError("chat_complete() requires at least one message")
 
-    url = config.LLM_API_BASE_URL.rstrip("/") + "/chat/completions"
+    base_url, api_key, default_model = _resolve_provider()
+    url = base_url.rstrip("/") + "/chat/completions"
     payload = _build_payload(
-        messages, stream=False, model=model, max_tokens=max_tokens, temperature=temperature
+        messages,
+        stream=False,
+        model=model,
+        default_model=default_model,
+        max_tokens=max_tokens,
+        temperature=temperature,
     )
 
     try:
         response = http_client.get_client().post(
             url,
             json=payload,
-            headers=_headers(),
+            headers=_headers(api_key),
             timeout=config.LLM_TIMEOUT_SECONDS,
         )
     except httpx.HTTPError as exc:
@@ -112,9 +122,15 @@ def chat_complete_stream(
     if not messages:
         raise ValueError("chat_complete_stream() requires at least one message")
 
-    url = config.LLM_API_BASE_URL.rstrip("/") + "/chat/completions"
+    base_url, api_key, default_model = _resolve_provider()
+    url = base_url.rstrip("/") + "/chat/completions"
     payload = _build_payload(
-        messages, stream=True, model=model, max_tokens=max_tokens, temperature=temperature
+        messages,
+        stream=True,
+        model=model,
+        default_model=default_model,
+        max_tokens=max_tokens,
+        temperature=temperature,
     )
 
     client = http_client.get_client()
@@ -123,7 +139,7 @@ def chat_complete_stream(
             "POST",
             url,
             json=payload,
-            headers=_headers(),
+            headers=_headers(api_key),
             timeout=config.LLM_TIMEOUT_SECONDS,
         ) as response:
             if response.status_code >= 400:

@@ -67,9 +67,9 @@ app/
 ├── main.py                 # FastAPI 入口，路由集中注册，lifespan 初始化
 ├── shared/                 # 共享基础设施
 │   ├── config.py           # 所有环境变量集中读取（不要在业务代码用 os.getenv）
-│   ├── embeddings.py       # 远程嵌入 API（双层缓存：Redis + 内存）
-│   ├── llm.py              # LLM 调用（同步 chat_complete / 流式 chat_complete_stream）
-│   ├── reranker.py         # BGE Reranker 远程调用
+│   ├── embeddings.py       # 远程嵌入 API（双层缓存：Redis + 内存）；运行时读 model_config 激活配置
+│   ├── llm.py              # LLM 调用（同步 chat_complete / 流式 chat_complete_stream）；运行时读 model_config
+│   ├── reranker.py         # BGE Reranker 远程调用；运行时读 model_config
 │   ├── prompts.py          # Prompt 模板与 build_messages()
 │   ├── database.py         # PG/Redis 连接管理
 │   ├── milvus.py           # Milvus 连接与集合管理
@@ -80,7 +80,8 @@ app/
 │   ├── memory/             # 记忆 CRUD + 双写（PG + Milvus）+ Redis 缓存 + 实体提取 + 语义搜索 + 批量操作 + 合并 + 知识图谱
 │   ├── retrieval/          # 多阶段检索（无 HTTP 路由，纯内部服务）
 │   ├── chat/               # 对话入口（RAG chain: retrieve → build → generate → writeback）
-│   ├── admin/              # 管理员接口
+│   ├── admin/              # 管理员接口（用户 / 统计 / 全局记忆 / 归档 / 提炼）
+│   ├── model_config/       # 模型连接配置（LLM / 嵌入 / 重排）入库 + Fernet 加密 + 多配置激活
 │   └── export/             # 导出功能（Markdown / JSON，含图谱）
 ```
 
@@ -95,6 +96,7 @@ admin-web/src/
 ├── pages/Login/            # 登录页
 ├── pages/Sessions/         # 会话列表
 └── pages/Memories/         # 记忆管理（列表 / 搜索 / 批量操作 / 合并 / 导入 Markdown / 导出 / 知识图谱）
+└── pages/ModelConfigs/     # 管理员模型配置（LLM / 嵌入 / 重排 多配置切换）
 ```
 
 ### 核心数据流（RAG 链路）
@@ -119,6 +121,7 @@ admin-web/src/
 - **检索域无路由**：`retrieval/` 只对外暴露 `service.py`，是纯内部能力
 - **迁移文件**：`migrations/` 目录，按序号命名（0001_init.sql, 0002_...），lifespan 启动时自动执行
 - **memory 路由路径优先级**：固定路径端点（`/search`, `/batch-delete`, `/graph` 等）必须在 `/{memory_id}` 动态路径之前注册
+- **模型配置入库**：LLM / 嵌入 / 重排的 base_url / api_key / model_name 走 DB（表 `model_configs`），api_key 用 Fernet 加密；上层调用 `model_config.service.get_active_provider(provider_type)` 获取激活配置（带 60s Redis 缓存）。`.env` 中的 `*_API_BASE_URL / *_API_KEY / *_MODEL` 仅作首启种子，运行期不再读取
 - **Git 提交**：默认不自动提交，仅当用户明确要求时才 commit
 
 ## 服务端口
@@ -134,8 +137,13 @@ admin-web/src/
 ## 环境配置
 
 首次启动前 `cp .env.example .env`，必填项：`EMBEDDING_API_KEY`。
-`LLM_API_KEY` 留空时自动 fallback 到 `EMBEDDING_API_KEY`。
+`LLM_API_KEY` 留空时种子阶段 fallback 到 `EMBEDDING_API_KEY`。
 远程 API 默认走 SiliconFlow（OpenAI 兼容协议），可替换为任意兼容端点。
+
+模型连接信息（base_url / api_key / model_name）首启时按 `.env` 自动种入数据库，
+运行期通过 `/admin/model-configs` 管理（多配置切换激活）。生产环境强烈建议显式设置
+`MODEL_CONFIG_FERNET_KEY`（生成方式见 `.env.example`），否则派生密钥会随
+`JWT_SECRET_KEY` 变更而失效，已加密的 api_key 将无法解密。
 
 ## 文档索引
 

@@ -29,6 +29,8 @@ from app.modules.memory.router import router as memory_router
 from app.modules.auth.router import router as auth_router
 from app.modules.admin.router import router as admin_router
 from app.modules.export.router import router as export_router
+from app.modules.model_config.router import router as model_config_router
+from app.modules.model_config.seed import seed_from_env
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -52,6 +54,12 @@ async def lifespan(_: FastAPI):
         database.get_redis()
     except Exception as exc:  # noqa: BLE001
         logger.warning("redis connect failed: %s", exc)
+
+    try:
+        seeded = seed_from_env()
+        logger.info("model_config seed result: %s", seeded)
+    except Exception as exc:  # noqa: BLE001
+        logger.error("model_config seed failed: %s", exc)
 
     try:
         yield
@@ -91,6 +99,7 @@ app.include_router(memory_router, prefix="/memories", tags=["memory"])
 app.include_router(export_router, prefix="/memories", tags=["export"])
 app.include_router(auth_router, prefix="/auth", tags=["auth"])
 app.include_router(admin_router, prefix="/admin", tags=["admin"])
+app.include_router(model_config_router, prefix="/admin/model-configs", tags=["model-config"])
 
 
 @app.get("/health")

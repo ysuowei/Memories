@@ -10,6 +10,7 @@ import { Login } from '@/pages/Login';
 import { Sessions } from '@/pages/Sessions';
 import { Chat } from '@/pages/Chat';
 import { Memories } from '@/pages/Memories';
+import { ModelConfigs } from '@/pages/ModelConfigs';
 
 const App: React.FC = () => {
   const { initFromStorage } = useAuthStore();
@@ -48,6 +49,9 @@ const App: React.FC = () => {
 
                       {/* 记忆管理 */}
                       <Route path="/memories" element={<Memories />} />
+
+                      {/* 模型配置（管理员） */}
+                      <Route path="/model-configs" element={<ModelConfigs />} />
                     </Routes>
                   </Layout>
                 </ProtectedRoute>
