@@ -152,9 +152,10 @@ function useForceSimulation(
 
 interface Props {
   onNodeClick?: (nodeId: string, nodeType: 'entity' | 'topic') => void;
+  onMemoryClick?: (memoryId: string) => void;
 }
 
-export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick }) => {
+export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick, onMemoryClick }) => {
   const [data, setData] = useState<KnowledgeGraphResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [limit, setLimit] = useState(200);
@@ -584,7 +585,15 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick }) => {
             <List
               dataSource={relatedMemories}
               renderItem={(mem: Memory) => (
-                <List.Item>
+                <List.Item
+                  style={{ cursor: onMemoryClick ? 'pointer' : undefined }}
+                  onClick={() => {
+                    if (onMemoryClick) {
+                      setDrawerVisible(false);
+                      onMemoryClick(mem.memory_id);
+                    }
+                  }}
+                >
                   <List.Item.Meta
                     title={
                       <Space>

@@ -312,7 +312,7 @@ export const Memories: React.FC = () => {
           {
             key: 'graph',
             label: <span><ApartmentOutlined /> 知识图谱</span>,
-            children: <KnowledgeGraph onNodeClick={handleGraphNodeClick} />,
+            children: <KnowledgeGraph onNodeClick={handleGraphNodeClick} onMemoryClick={(id) => { setActiveTab('list'); setDetailId(id); }} />,
           },
         ]}
       />
