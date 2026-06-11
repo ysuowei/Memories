@@ -77,11 +77,11 @@ app/
 ├── modules/
 │   ├── auth/               # JWT 认证（login / dependencies.get_current_user）
 │   ├── session/            # 会话 CRUD
-│   ├── memory/             # 记忆 CRUD + 双写（PG + Milvus）+ Redis 缓存 + 实体提取 + 语义搜索 + 批量操作 + 合并
+│   ├── memory/             # 记忆 CRUD + 双写（PG + Milvus）+ Redis 缓存 + 实体提取 + 语义搜索 + 批量操作 + 合并 + 知识图谱
 │   ├── retrieval/          # 多阶段检索（无 HTTP 路由，纯内部服务）
 │   ├── chat/               # 对话入口（RAG chain: retrieve → build → generate → writeback）
 │   ├── admin/              # 管理员接口
-│   └── export/             # 导出功能
+│   └── export/             # 导出功能（Markdown / JSON，含图谱）
 ```
 
 ### 前端
@@ -94,7 +94,7 @@ admin-web/src/
 ├── pages/Chat/             # 对话页（useChatSession hook 管理状态）
 ├── pages/Login/            # 登录页
 ├── pages/Sessions/         # 会话列表
-└── pages/Memories/         # 记忆管理（列表/搜索/批量操作/知识图谱）
+└── pages/Memories/         # 记忆管理（列表 / 搜索 / 批量操作 / 合并 / 导入 Markdown / 导出 / 知识图谱）
 ```
 
 ### 核心数据流（RAG 链路）
