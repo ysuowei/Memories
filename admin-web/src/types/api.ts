@@ -217,10 +217,12 @@ export interface Message {
 
 // ── 模型配置（与后端 app/modules/model_config/schemas.py 对应） ──
 export type ProviderType = 'llm' | 'embedding' | 'reranker';
+export type ApiType = 'openai' | 'anthropic';
 
 export interface ModelConfig {
   id: string;
   provider_type: ProviderType;
+  api_type: ApiType;
   name: string;
   base_url: string;
   api_key_masked: string;
@@ -239,6 +241,7 @@ export interface ModelConfigListResponse {
 
 export interface ModelConfigCreate {
   provider_type: ProviderType;
+  api_type?: ApiType;
   name: string;
   base_url: string;
   api_key: string;
@@ -250,6 +253,7 @@ export interface ModelConfigCreate {
 
 export interface ModelConfigUpdate {
   name?: string;
+  api_type?: ApiType;
   base_url?: string;
   api_key?: string;
   model_name?: string;
@@ -260,6 +264,7 @@ export interface ModelConfigUpdate {
 export interface TestConnectionRequest {
   config_id?: string;
   provider_type?: ProviderType;
+  api_type?: ApiType;
   base_url?: string;
   api_key?: string;
   model_name?: string;

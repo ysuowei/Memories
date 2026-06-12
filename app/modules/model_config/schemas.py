@@ -14,12 +14,14 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 ProviderType = Literal["llm", "embedding", "reranker"]
+ApiType = Literal["openai", "anthropic"]
 
 
 class ModelConfigCreate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     provider_type: ProviderType
+    api_type: ApiType = "openai"
     name: str = Field(..., min_length=1, max_length=64)
     base_url: str = Field(..., min_length=1)
     api_key: str = Field(..., min_length=1)
@@ -35,6 +37,7 @@ class ModelConfigUpdate(BaseModel):
     model_config = ConfigDict(protected_namespaces=())
 
     name: str | None = Field(None, min_length=1, max_length=64)
+    api_type: ApiType | None = None
     base_url: str | None = Field(None, min_length=1)
     api_key: str | None = None  # 空串/None 都视为不更新
     model_name: str | None = Field(None, min_length=1)
@@ -47,6 +50,7 @@ class ModelConfigResponse(BaseModel):
 
     id: UUID
     provider_type: ProviderType
+    api_type: ApiType
     name: str
     base_url: str
     api_key_masked: str
@@ -70,6 +74,7 @@ class TestConnectionRequest(BaseModel):
 
     config_id: UUID | None = None
     provider_type: ProviderType | None = None
+    api_type: ApiType | None = None
     base_url: str | None = None
     api_key: str | None = None
     model_name: str | None = None

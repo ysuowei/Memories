@@ -37,6 +37,7 @@ def _seed_one(provider_type: str, base_url: str, api_key: str, model_name: str) 
         )
     repository.create(
         provider_type=provider_type,
+        api_type="openai",
         name="default",
         base_url=base_url.rstrip("/"),
         api_key_encrypted=crypto.encrypt(api_key or ""),

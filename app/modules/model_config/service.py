@@ -47,6 +47,7 @@ class ActiveProvider:
     """运行时使用的解密后激活配置。"""
 
     provider_type: str
+    api_type: str
     name: str
     base_url: str
     api_key: str
@@ -57,6 +58,7 @@ def _row_to_response(row: dict[str, Any]) -> ModelConfigResponse:
     return ModelConfigResponse(
         id=row["id"],
         provider_type=row["provider_type"],
+        api_type=row.get("api_type", "openai"),
         name=row["name"],
         base_url=row["base_url"],
         api_key_masked=_mask_key(crypto.decrypt(row["api_key_encrypted"])),
@@ -96,6 +98,7 @@ def _cache_get(provider_type: str) -> ActiveProvider | None:
         data = json.loads(raw)
         return ActiveProvider(
             provider_type=data["provider_type"],
+            api_type=data.get("api_type", "openai"),
             name=data["name"],
             base_url=data["base_url"],
             api_key=data["api_key"],
@@ -137,6 +140,7 @@ def get_active_provider(provider_type: str) -> ActiveProvider:
 
     provider = ActiveProvider(
         provider_type=row["provider_type"],
+        api_type=row.get("api_type", "openai"),
         name=row["name"],
         base_url=row["base_url"],
         api_key=crypto.decrypt(row["api_key_encrypted"]),
@@ -175,13 +179,23 @@ def get_config(config_id: UUID) -> ModelConfigResponse:
     return _row_to_response(row)
 
 
+def _validate_api_type(provider_type: str, api_type: str) -> None:
+    if provider_type in ("embedding", "reranker") and api_type != "openai":
+        raise ValidationError(
+            f"{provider_type!r} only supports api_type='openai' "
+            f"(Anthropic has no native {provider_type} endpoint)"
+        )
+
+
 def create_config(req: ModelConfigCreate) -> ModelConfigResponse:
     if repository.get_by_name(req.provider_type, req.name) is not None:
         raise ValidationError(
             f"model config name already exists for provider_type={req.provider_type!r}"
         )
+    _validate_api_type(req.provider_type, req.api_type)
     row = repository.create(
         provider_type=req.provider_type,
+        api_type=req.api_type,
         name=req.name,
         base_url=req.base_url.rstrip("/"),
         api_key_encrypted=crypto.encrypt(req.api_key),
@@ -203,6 +217,8 @@ def update_config(config_id: UUID, req: ModelConfigUpdate) -> ModelConfigRespons
         dup = repository.get_by_name(existing["provider_type"], req.name)
         if dup is not None and dup["id"] != config_id:
             raise ValidationError("name already exists for this provider_type")
+    if req.api_type is not None:
+        _validate_api_type(existing["provider_type"], req.api_type)
 
     encrypted = None
     if req.api_key:  # 空串/None 不覆盖
@@ -211,6 +227,7 @@ def update_config(config_id: UUID, req: ModelConfigUpdate) -> ModelConfigRespons
     row = repository.update_fields(
         config_id,
         name=req.name,
+        api_type=req.api_type,
         base_url=req.base_url.rstrip("/") if req.base_url else None,
         api_key_encrypted=encrypted,
         model_name=req.model_name,
@@ -253,15 +270,20 @@ def delete_config(config_id: UUID) -> None:
 def test_connection(req: TestConnectionRequest) -> TestConnectionResponse:
     """对 provider_type 发起最小代价的探测调用。
 
+    OpenAI 兼容（chat/completions / embeddings / rerank）：
     - llm:        POST /chat/completions（max_tokens=1 ping）
-    - embedding:  POST /embeddings（input=[" "])
-    - reranker:   POST /rerank（query=" "，documents=[" "]）
+    - embedding:  POST /embeddings（input=["ping"]）
+    - reranker:   POST /rerank（query="ping"，documents=["ping"]）
+
+    Anthropic 原生（仅 LLM）：
+    - llm:        POST /messages（max_tokens=1 ping）
     """
     if req.config_id is not None:
         row = repository.get(req.config_id)
         if row is None:
             raise NotFoundError("model config not found")
         provider_type = row["provider_type"]
+        api_type = row.get("api_type", "openai")
         base_url = row["base_url"]
         api_key = crypto.decrypt(row["api_key_encrypted"])
         model_name = row["model_name"]
@@ -269,37 +291,53 @@ def test_connection(req: TestConnectionRequest) -> TestConnectionResponse:
         if not (req.provider_type and req.base_url and req.api_key and req.model_name):
             raise ValidationError("must provide config_id or full connection params")
         provider_type = req.provider_type
+        api_type = req.api_type or "openai"
         base_url = req.base_url
         api_key = req.api_key
         model_name = req.model_name
 
+    _validate_api_type(provider_type, api_type)
+
     base = base_url.rstrip("/")
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
     started = time.perf_counter()
     try:
         client = http_client.get_client()
-        if provider_type == "llm":
-            url = base + "/chat/completions"
+        if api_type == "anthropic":
+            url = base + "/messages"
+            headers = {
+                "x-api-key": api_key,
+                "anthropic-version": "2023-06-01",
+                "Content-Type": "application/json",
+            }
             payload = {
                 "model": model_name,
-                "messages": [{"role": "user", "content": "ping"}],
                 "max_tokens": 1,
-                "stream": False,
+                "messages": [{"role": "user", "content": "ping"}],
             }
-        elif provider_type == "embedding":
-            url = base + "/embeddings"
-            payload = {"model": model_name, "input": ["ping"]}
-        else:  # reranker
-            url = base + "/rerank"
-            payload = {
-                "model": model_name,
-                "query": "ping",
-                "documents": ["ping"],
-                "top_n": 1,
+        else:
+            headers = {
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
             }
+            if provider_type == "llm":
+                url = base + "/chat/completions"
+                payload = {
+                    "model": model_name,
+                    "messages": [{"role": "user", "content": "ping"}],
+                    "max_tokens": 1,
+                    "stream": False,
+                }
+            elif provider_type == "embedding":
+                url = base + "/embeddings"
+                payload = {"model": model_name, "input": ["ping"]}
+            else:  # reranker
+                url = base + "/rerank"
+                payload = {
+                    "model": model_name,
+                    "query": "ping",
+                    "documents": ["ping"],
+                    "top_n": 1,
+                }
         resp = client.post(url, json=payload, headers=headers, timeout=15.0)
         latency = int((time.perf_counter() - started) * 1000)
         if resp.status_code >= 400:

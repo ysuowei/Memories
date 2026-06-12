@@ -85,6 +85,7 @@ def create(
     base_url: str,
     api_key_encrypted: str,
     model_name: str,
+    api_type: str = "openai",
     is_active: bool = False,
     enabled: bool = True,
     remark: str | None = None,
@@ -103,6 +104,7 @@ def create(
             insert(model_configs).values(
                 id=new_id,
                 provider_type=provider_type,
+                api_type=api_type,
                 name=name,
                 base_url=base_url,
                 api_key_encrypted=api_key_encrypted,
@@ -122,6 +124,7 @@ def update_fields(
     config_id: UUID,
     *,
     name: str | None = None,
+    api_type: str | None = None,
     base_url: str | None = None,
     api_key_encrypted: str | None = None,
     model_name: str | None = None,
@@ -132,6 +135,8 @@ def update_fields(
     values: dict[str, Any] = {}
     if name is not None:
         values["name"] = name
+    if api_type is not None:
+        values["api_type"] = api_type
     if base_url is not None:
         values["base_url"] = base_url
     if api_key_encrypted is not None:

@@ -15,6 +15,7 @@ import {
   Tooltip,
   Typography,
   Alert,
+  Select,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import {
@@ -30,6 +31,7 @@ import {
   ModelConfigCreate,
   ModelConfigUpdate,
   ProviderType,
+  ApiType,
 } from '@/types/api';
 import {
   listModelConfigs,
@@ -49,6 +51,11 @@ const PROVIDER_LABELS: Record<ProviderType, string> = {
 };
 
 const PROVIDER_ORDER: ProviderType[] = ['llm', 'embedding', 'reranker'];
+
+const API_TYPE_LABELS: Record<ApiType, string> = {
+  openai: 'OpenAI 兼容',
+  anthropic: 'Anthropic 原生',
+};
 
 export const ModelConfigs: React.FC = () => {
   const [items, setItems] = useState<ModelConfig[]>([]);
@@ -90,6 +97,7 @@ export const ModelConfigs: React.FC = () => {
     form.resetFields();
     form.setFieldsValue({
       provider_type: type,
+      api_type: 'openai',
       enabled: true,
       is_active: grouped[type].length === 0,
     });
@@ -118,6 +126,7 @@ export const ModelConfigs: React.FC = () => {
       if (editing) {
         const payload: ModelConfigUpdate = {
           name: values.name,
+          api_type: values.api_type,
           base_url: values.base_url,
           api_key: values.api_key || undefined,
           model_name: values.model_name,
@@ -129,6 +138,7 @@ export const ModelConfigs: React.FC = () => {
       } else if (creating) {
         const payload: ModelConfigCreate = {
           provider_type: creating,
+          api_type: values.api_type || 'openai',
           name: values.name,
           base_url: values.base_url,
           api_key: values.api_key,
@@ -190,9 +200,9 @@ export const ModelConfigs: React.FC = () => {
     {
       title: '名称',
       dataIndex: 'name',
-      width: 180,
+      width: 200,
       render: (text: string, record) => (
-        <Space>
+        <Space wrap size={[4, 4]}>
           <Text strong>{text}</Text>
           {record.is_active && (
             <Tag color="success" icon={<CheckCircleTwoTone twoToneColor="#52c41a" />}>
@@ -201,6 +211,14 @@ export const ModelConfigs: React.FC = () => {
           )}
           {!record.enabled && <Tag color="default">已禁用</Tag>}
         </Space>
+      ),
+    },
+    {
+      title: '协议',
+      dataIndex: 'api_type',
+      width: 130,
+      render: (t: ApiType) => (
+        <Tag color={t === 'anthropic' ? 'purple' : 'blue'}>{API_TYPE_LABELS[t] || t}</Tag>
       ),
     },
     {
@@ -279,7 +297,7 @@ export const ModelConfigs: React.FC = () => {
         type="info"
         showIcon
         style={{ marginBottom: 16 }}
-        message="模型连接信息（地址 / API Key / 模型名称）已集中管理在数据库。每类（LLM / 嵌入 / 重排）可配置多条，仅一条处于「已激活」状态供系统使用；其余 enabled=true 的 LLM 配置会出现在对话页的模型下拉中。API Key 在数据库内对称加密存储。"
+        message="模型连接信息（地址 / API Key / 模型名称）已集中管理在数据库。每类（LLM / 嵌入 / 重排）可配置多条，仅一条处于「已激活」状态供系统使用；其余 enabled=true 的 LLM 配置会出现在对话页的模型下拉中。LLM 同时支持 OpenAI 兼容协议（/chat/completions）与 Anthropic 原生协议（/messages），按配置项的「协议类型」自动分发。API Key 在数据库内对称加密存储。"
       />
 
       <Tabs
@@ -327,17 +345,34 @@ export const ModelConfigs: React.FC = () => {
             label="配置名称"
             name="name"
             rules={[{ required: true, message: '请输入名称' }]}
-            tooltip="便于识别的名字，例如：硅基流动-生产、DeepSeek-备份"
+            tooltip="便于识别的名字，例如：硅基流动-生产、Claude-Coding"
           >
             <Input placeholder="例如：硅基流动-生产" />
           </Form.Item>
+
+          {(creating === 'llm' || editing?.provider_type === 'llm') && (
+            <Form.Item
+              label="协议类型"
+              name="api_type"
+              rules={[{ required: true, message: '请选择协议类型' }]}
+              tooltip="OpenAI 兼容：走 /v1/chat/completions（多数代理服务）；Anthropic 原生：走 /v1/messages（claude.ai/anthropic 直连或 packycode 等支持原生协议的代理）"
+            >
+              <Select
+                options={[
+                  { value: 'openai', label: 'OpenAI 兼容（/chat/completions）' },
+                  { value: 'anthropic', label: 'Anthropic 原生（/messages）' },
+                ]}
+              />
+            </Form.Item>
+          )}
 
           <Form.Item
             label="Base URL"
             name="base_url"
             rules={[{ required: true, message: '请输入服务地址' }]}
+            extra="不要带末尾斜杠；例：https://api.anthropic.com/v1 或 https://api.siliconflow.cn/v1"
           >
-            <Input placeholder="https://api.siliconflow.cn/v1" />
+            <Input placeholder="https://api.anthropic.com/v1" />
           </Form.Item>
 
           <Form.Item
@@ -346,15 +381,16 @@ export const ModelConfigs: React.FC = () => {
             rules={editing ? [] : [{ required: true, message: '请输入 API Key' }]}
             extra={editing ? `当前掩码：${editing.api_key_masked || '未设置'}` : undefined}
           >
-            <Input.Password placeholder="sk-..." autoComplete="new-password" />
+            <Input.Password placeholder="sk-ant-... / sk-..." autoComplete="new-password" />
           </Form.Item>
 
           <Form.Item
             label="模型名称"
             name="model_name"
             rules={[{ required: true, message: '请输入模型名称' }]}
+            extra="OpenAI 兼容例：deepseek-v4-pro / BAAI/bge-m3 / qwen3-rerank；Anthropic 例：claude-sonnet-4-6 / claude-opus-4-8"
           >
-            <Input placeholder="例如：deepseek-v4-pro / BAAI/bge-m3 / qwen3-rerank" />
+            <Input placeholder="例如：claude-sonnet-4-6" />
           </Form.Item>
 
           <Form.Item label="备注" name="remark">

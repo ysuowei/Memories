@@ -1,4 +1,4 @@
-version: '3.8'
+
 name: agent-memory-stack
 # 定义网络
 networks:

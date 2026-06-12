@@ -19,6 +19,7 @@ model_configs = Table(
     metadata,
     Column("id", UUID(as_uuid=True), primary_key=True),
     Column("provider_type", Text, nullable=False),
+    Column("api_type", Text, nullable=False, server_default="openai"),
     Column("name", Text, nullable=False),
     Column("base_url", Text, nullable=False),
     Column("api_key_encrypted", Text, nullable=False),
