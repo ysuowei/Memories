@@ -11,10 +11,11 @@ import {
   type RelayApiKey,
 } from '@/api/relay';
 import apiClient from '@/api/client';
+import { useAuthStore } from '@/stores/authStore';
 
 const { Text, Paragraph } = Typography;
 
-interface User { id: string; username: string; }
+interface User { user_id: string; username: string; }
 
 export const RelaySettings: React.FC = () => {
   const [settings, setSettings] = useState({ auth_enabled: false, rag_enabled: false, ip_whitelist: [] as string[] });
@@ -25,6 +26,7 @@ export const RelaySettings: React.FC = () => {
   const [newKeyModal, setNewKeyModal] = useState<{ open: boolean; key?: string }>({ open: false });
   const [ipInput, setIpInput] = useState('');
   const [form] = Form.useForm();
+  const { userId } = useAuthStore();
 
   const baseUrl = `${window.location.protocol}//${window.location.hostname}:8000`;
 
@@ -44,7 +46,18 @@ export const RelaySettings: React.FC = () => {
   const loadUsers = async () => {
     try {
       const res = await apiClient.get('/admin/users');
-      setUsers(res.data.users || []);
+      const userList = res.data.items || [];
+      setUsers(userList);
+
+      // 默认选中当前登录用户
+      if (userId && userList.length > 0) {
+        const currentUser = userList.find((u: User) => u.user_id === userId);
+        if (currentUser) {
+          form.setFieldValue('user_id', userId);
+        } else if (userList.length > 0) {
+          form.setFieldValue('user_id', userList[0].user_id);
+        }
+      }
     } catch { /* ignore */ }
   };
 
@@ -52,6 +65,20 @@ export const RelaySettings: React.FC = () => {
     load();
     loadUsers();
   }, []);
+
+  // 当 userId 加载后设置默认值
+  useEffect(() => {
+    if (userId && users.length > 0) {
+      // 确保当前用户在列表中存在
+      const currentUser = users.find(u => u.user_id === userId);
+      if (currentUser) {
+        form.setFieldValue('user_id', userId);
+      } else if (users.length > 0) {
+        // 如果当前用户不在列表中，默认选中第一个
+        form.setFieldValue('user_id', users[0].user_id);
+      }
+    }
+  }, [userId, users, form]);
 
   const toggle = async (field: 'auth_enabled' | 'rag_enabled', val: boolean) => {
     try {
@@ -218,7 +245,7 @@ export const RelaySettings: React.FC = () => {
                       <Select
                         placeholder="选择绑定用户"
                         style={{ width: 180 }}
-                        options={users.map(u => ({ value: u.id, label: u.username }))}
+                        options={users.map(u => ({ value: u.user_id, label: u.username }))}
                         showSearch
                         filterOption={(input, opt) =>
                           (opt?.label as string)?.toLowerCase().includes(input.toLowerCase())

@@ -9,6 +9,9 @@ export interface LoginRequest {
 export interface TokenResponse {
   access_token: string;
   token_type: string;
+  user_id: string;
+  username: string;
+  is_admin: boolean;
 }
 
 // 会话相关

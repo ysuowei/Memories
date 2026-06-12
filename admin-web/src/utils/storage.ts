@@ -1,4 +1,4 @@
-import { TOKEN_KEY, USERNAME_KEY, IS_ADMIN_KEY } from './constants';
+import { TOKEN_KEY, USERNAME_KEY, IS_ADMIN_KEY, USER_ID_KEY } from './constants';
 
 // 存储 token
 export const setToken = (token: string): void => {
@@ -13,6 +13,21 @@ export const getToken = (): string | null => {
 // 移除 token
 export const removeToken = (): void => {
   localStorage.removeItem(TOKEN_KEY);
+};
+
+// 存储用户 ID
+export const setUserId = (userId: string): void => {
+  localStorage.setItem(USER_ID_KEY, userId);
+};
+
+// 获取用户 ID
+export const getUserId = (): string | null => {
+  return localStorage.getItem(USER_ID_KEY);
+};
+
+// 移除用户 ID
+export const removeUserId = (): void => {
+  localStorage.removeItem(USER_ID_KEY);
 };
 
 // 存储用户名
@@ -48,6 +63,7 @@ export const removeIsAdmin = (): void => {
 // 清除所有认证信息
 export const clearAuth = (): void => {
   removeToken();
+  removeUserId();
   removeUsername();
   removeIsAdmin();
 };

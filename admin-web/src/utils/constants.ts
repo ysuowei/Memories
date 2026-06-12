@@ -5,6 +5,7 @@ export const API_BASE_URL = import.meta.env.DEV ? '' : '/api';
 export const TOKEN_KEY = 'agent_token';
 export const USERNAME_KEY = 'agent_username';
 export const IS_ADMIN_KEY = 'agent_is_admin';
+export const USER_ID_KEY = 'agent_user_id';
 
 // SSE 事件类型
 export const SSE_EVENT_TOKEN = 'token';

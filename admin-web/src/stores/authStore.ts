@@ -1,9 +1,16 @@
 import { create } from 'zustand';
 import { login as loginAPI } from '@/api/auth';
-import { setToken, getToken, setUsername, getUsername, setIsAdmin, getIsAdmin, clearAuth } from '@/utils/storage';
+import {
+  setToken, getToken,
+  setUsername, getUsername,
+  setIsAdmin, getIsAdmin,
+  setUserId, getUserId,
+  clearAuth
+} from '@/utils/storage';
 
 interface AuthState {
   token: string | null;
+  userId: string | null;
   username: string | null;
   isAdmin: boolean;
   isLoading: boolean;
@@ -15,6 +22,7 @@ interface AuthState {
 
 export const useAuthStore = create<AuthState>((set) => ({
   token: getToken(),
+  userId: getUserId(),
   username: getUsername(),
   isAdmin: getIsAdmin(),
   isLoading: false,
@@ -29,13 +37,17 @@ export const useAuthStore = create<AuthState>((set) => ({
 
       // 存储到 localStorage
       setToken(token);
-      setUsername(username);
+      setUserId(response.user_id);
+      setUsername(response.username);
+      setIsAdmin(response.is_admin);
 
-      // 默认 admin 用户为管理员（实际应从后端返回）
-      const isAdmin = username === 'admin';
-      setIsAdmin(isAdmin);
-
-      set({ token, username, isAdmin, isLoading: false });
+      set({
+        token,
+        userId: response.user_id,
+        username: response.username,
+        isAdmin: response.is_admin,
+        isLoading: false
+      });
     } catch (error: any) {
       const errorMessage = error.response?.data?.detail || '登录失败';
       set({ error: errorMessage, isLoading: false });
@@ -46,17 +58,18 @@ export const useAuthStore = create<AuthState>((set) => ({
   // 登出
   logout: () => {
     clearAuth();
-    set({ token: null, username: null, isAdmin: false });
+    set({ token: null, userId: null, username: null, isAdmin: false });
   },
 
   // 从 localStorage 初始化
   initFromStorage: () => {
     const token = getToken();
+    const userId = getUserId();
     const username = getUsername();
     const isAdmin = getIsAdmin();
 
     if (token) {
-      set({ token, username, isAdmin });
+      set({ token, userId, username, isAdmin });
     }
   }
 }));

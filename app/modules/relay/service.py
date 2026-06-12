@@ -54,6 +54,10 @@ def _gen_id() -> str:
     return f"chatcmpl-{uuid.uuid4().hex[:24]}"
 
 
+def _gen_system_fingerprint() -> str:
+    return f"fp_{uuid.uuid4().hex[:12]}"
+
+
 def _now_ts() -> int:
     return int(time.time())
 
@@ -66,35 +70,73 @@ def _resolve_provider(model_name: str):
     return mc_service.get_active_provider("llm")
 
 
+def _extract_text(content) -> str:
+    """从 content 提取纯文本。
+
+    兼容三种形态：
+    - 字符串：直接返回
+    - 内容块数组（Anthropic / OpenAI 多模态）：拼接所有 text 块
+    - 其他：返回空串
+    """
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                # Anthropic: {"type": "text", "text": "..."}
+                # OpenAI:    {"type": "text", "text": "..."}
+                if block.get("type") == "text" and block.get("text"):
+                    parts.append(str(block["text"]))
+                elif block.get("text"):
+                    parts.append(str(block["text"]))
+            else:
+                # pydantic 模型等，尝试取 text 属性
+                text = getattr(block, "text", None)
+                if text:
+                    parts.append(str(text))
+        return "\n".join(parts)
+    return str(content)
+
+
 def _openai_messages_to_chat(messages: list[OpenAIChatMessage]) -> list[ChatMessage]:
     """将 OpenAI 格式 messages 转为内部 ChatMessage。"""
     result: list[ChatMessage] = []
     for m in messages:
-        content = m.content if isinstance(m.content, str) else str(m.content or "")
-        result.append(ChatMessage(role=m.role, content=content))
+        result.append(ChatMessage(role=m.role, content=_extract_text(m.content)))
     return result
 
 
 def _anthropic_messages_to_chat(
-    messages: list, system: str | None
+    messages: list, system
 ) -> list[ChatMessage]:
-    """将 Anthropic 格式 messages + system 转为内部 ChatMessage。"""
+    """将 Anthropic 格式 messages + system 转为内部 ChatMessage。
+
+    system 可能是字符串或内容块数组（Claude Code 通常发送数组）。
+    """
     result: list[ChatMessage] = []
-    if system:
-        result.append(ChatMessage(role="system", content=system))
+    system_text = _extract_text(system)
+    if system_text:
+        result.append(ChatMessage(role="system", content=system_text))
     for m in messages:
-        content = m.content if isinstance(m.content, str) else str(m.content or "")
-        result.append(ChatMessage(role=m.role, content=content))
+        result.append(ChatMessage(role=m.role, content=_extract_text(m.content)))
     return result
 
 
 def _inject_rag_context(
     chat_messages: list[ChatMessage], user_id: UUID, session_id: UUID | None, query: str
-) -> list[ChatMessage]:
-    """注入 RAG 记忆上下文，复用 retrieval pipeline。"""
+) -> tuple[list[ChatMessage], UUID]:
+    """注入 RAG 记忆上下文，复用 retrieval pipeline。
+
+    返回: (augmented_messages, session_id)
+    """
     if session_id is None:
         new_session = create_session(SessionCreate(user_id=user_id, title=None))
-        session_id = new_session.id
+        session_id = new_session.session_id
 
     retrieved = retrieve_memories(RetrieveQuery(
         user_id=user_id,
@@ -103,7 +145,7 @@ def _inject_rag_context(
     ))
 
     if not retrieved:
-        return chat_messages
+        return chat_messages, session_id
 
     docs_text = prompts.format_docs(retrieved)
     augmented: list[ChatMessage] = []
@@ -124,7 +166,7 @@ def _inject_rag_context(
             content=f"{prompts.SYSTEM_PROMPT}\n{docs_text}",
         ))
 
-    return augmented
+    return augmented, session_id
 
 
 def _writeback_memory(user_id: UUID, session_id: str | None, user_query: str, ai_response: str) -> None:
@@ -151,13 +193,20 @@ def chat_completions(req: OpenAIChatRequest, user_id: UUID | None) -> OpenAIChat
 
     cfg = relay_settings.get_settings()
     session_id_str = req.session_id
+    session_id: UUID | None = UUID(session_id_str) if session_id_str else None
+
+    # 如果有 user_id 但没有 session_id，先创建会话
+    if user_id and session_id is None:
+        new_session = create_session(SessionCreate(user_id=user_id, title=None))
+        session_id = new_session.session_id
+        session_id_str = str(session_id)
 
     if cfg.get("rag_enabled") and user_id:
         last_user = next(
             (m.content for m in reversed(chat_messages) if m.role == "user"), ""
         )
-        sid = UUID(session_id_str) if session_id_str else None
-        chat_messages = _inject_rag_context(chat_messages, user_id, sid, last_user)
+        chat_messages, session_id = _inject_rag_context(chat_messages, user_id, session_id, last_user)
+        session_id_str = str(session_id)
 
     result = llm.chat_complete(
         chat_messages,
@@ -166,9 +215,10 @@ def chat_completions(req: OpenAIChatRequest, user_id: UUID | None) -> OpenAIChat
         temperature=req.temperature,
     )
 
-    if cfg.get("rag_enabled") and user_id and session_id_str:
+    # 只要有 user_id 和 session_id 就回写记忆，不局限于 rag_enabled
+    if user_id and session_id_str:
         last_user = next(
-            (m.content for m in reversed(req.messages) if m.role == "user"), ""
+            (_extract_text(m.content) for m in reversed(req.messages) if m.role == "user"), ""
         )
         _writeback_memory(user_id, session_id_str, last_user, result)
 
@@ -178,6 +228,7 @@ def chat_completions(req: OpenAIChatRequest, user_id: UUID | None) -> OpenAIChat
         model=req.model,
         choices=[OpenAIChoice(message=OpenAIChoiceMessage(content=result))],
         usage=OpenAIUsage(),
+        system_fingerprint=_gen_system_fingerprint(),
     )
 
 
@@ -188,25 +239,34 @@ def chat_completions_stream(req: OpenAIChatRequest, user_id: UUID | None) -> Ite
 
     cfg = relay_settings.get_settings()
     session_id_str = req.session_id
+    session_id: UUID | None = UUID(session_id_str) if session_id_str else None
+
+    # 如果有 user_id 但没有 session_id，先创建会话
+    if user_id and session_id is None:
+        new_session = create_session(SessionCreate(user_id=user_id, title=None))
+        session_id = new_session.session_id
+        session_id_str = str(session_id)
 
     if cfg.get("rag_enabled") and user_id:
         last_user = next(
             (m.content for m in reversed(chat_messages) if m.role == "user"), ""
         )
-        sid = UUID(session_id_str) if session_id_str else None
-        chat_messages = _inject_rag_context(chat_messages, user_id, sid, last_user)
+        chat_messages, session_id = _inject_rag_context(chat_messages, user_id, session_id, last_user)
+        session_id_str = str(session_id)
 
     completion_id = _gen_id()
     created = _now_ts()
+    system_fingerprint = _gen_system_fingerprint()
 
     # 首帧：role
     first_chunk = OpenAIChatChunk(
         id=completion_id,
         created=created,
         model=req.model,
-        choices=[OpenAIStreamChoice(delta=OpenAIDelta(role="assistant"))],
+        choices=[OpenAIStreamChoice(delta=OpenAIDelta(role="assistant"), index=0)],
+        system_fingerprint=system_fingerprint,
     )
-    yield f"data: {first_chunk.model_dump_json()}\n\n".encode()
+    yield f"data: {first_chunk.model_dump_json(exclude_none=True)}\n\n".encode()
 
     chunks: list[str] = []
     for delta_text in llm.chat_complete_stream(
@@ -220,25 +280,27 @@ def chat_completions_stream(req: OpenAIChatRequest, user_id: UUID | None) -> Ite
             id=completion_id,
             created=created,
             model=req.model,
-            choices=[OpenAIStreamChoice(delta=OpenAIDelta(content=delta_text))],
+            choices=[OpenAIStreamChoice(delta=OpenAIDelta(content=delta_text), index=0)],
+            system_fingerprint=system_fingerprint,
         )
-        yield f"data: {chunk.model_dump_json()}\n\n".encode()
+        yield f"data: {chunk.model_dump_json(exclude_none=True)}\n\n".encode()
 
     # 结束帧
     end_chunk = OpenAIChatChunk(
         id=completion_id,
         created=created,
         model=req.model,
-        choices=[OpenAIStreamChoice(delta=OpenAIDelta(), finish_reason="stop")],
+        choices=[OpenAIStreamChoice(delta=OpenAIDelta(), finish_reason="stop", index=0)],
+        system_fingerprint=system_fingerprint,
     )
-    yield f"data: {end_chunk.model_dump_json()}\n\n".encode()
+    yield f"data: {end_chunk.model_dump_json(exclude_none=True)}\n\n".encode()
     yield b"data: [DONE]\n\n"
 
-    # 回写记忆
-    if cfg.get("rag_enabled") and user_id and session_id_str:
+    # 只要有 user_id 和 session_id 就回写记忆，不局限于 rag_enabled
+    if user_id and session_id_str:
         full_reply = "".join(chunks)
         last_user = next(
-            (m.content for m in reversed(req.messages) if m.role == "user"), ""
+            (_extract_text(m.content) for m in reversed(req.messages) if m.role == "user"), ""
         )
         _writeback_memory(user_id, session_id_str, last_user, full_reply)
 
@@ -252,13 +314,20 @@ def messages(req: AnthropicMessageRequest, user_id: UUID | None) -> AnthropicMes
 
     cfg = relay_settings.get_settings()
     session_id_str = req.session_id
+    session_id: UUID | None = UUID(session_id_str) if session_id_str else None
+
+    # 如果有 user_id 但没有 session_id，先创建会话
+    if user_id and session_id is None:
+        new_session = create_session(SessionCreate(user_id=user_id, title=None))
+        session_id = new_session.session_id
+        session_id_str = str(session_id)
 
     if cfg.get("rag_enabled") and user_id:
         last_user = next(
             (m.content for m in reversed(chat_messages) if m.role == "user"), ""
         )
-        sid = UUID(session_id_str) if session_id_str else None
-        chat_messages = _inject_rag_context(chat_messages, user_id, sid, last_user)
+        chat_messages, session_id = _inject_rag_context(chat_messages, user_id, session_id, last_user)
+        session_id_str = str(session_id)
 
     result = llm.chat_complete(
         chat_messages,
@@ -267,9 +336,10 @@ def messages(req: AnthropicMessageRequest, user_id: UUID | None) -> AnthropicMes
         temperature=req.temperature,
     )
 
-    if cfg.get("rag_enabled") and user_id and session_id_str:
+    # 只要有 user_id 和 session_id 就回写记忆，不局限于 rag_enabled
+    if user_id and session_id_str:
         last_user = next(
-            (m.content for m in reversed(req.messages) if m.role == "user"), ""
+            (_extract_text(m.content) for m in reversed(req.messages) if m.role == "user"), ""
         )
         _writeback_memory(user_id, session_id_str, last_user, result)
 
@@ -277,6 +347,7 @@ def messages(req: AnthropicMessageRequest, user_id: UUID | None) -> AnthropicMes
         id=f"msg_{uuid.uuid4().hex[:24]}",
         content=[AnthropicContentBlock(text=result)],
         model=req.model,
+        stop_reason="end_turn",
         usage=AnthropicUsage(),
     )
 
@@ -288,13 +359,20 @@ def messages_stream(req: AnthropicMessageRequest, user_id: UUID | None) -> Itera
 
     cfg = relay_settings.get_settings()
     session_id_str = req.session_id
+    session_id: UUID | None = UUID(session_id_str) if session_id_str else None
+
+    # 如果有 user_id 但没有 session_id，先创建会话
+    if user_id and session_id is None:
+        new_session = create_session(SessionCreate(user_id=user_id, title=None))
+        session_id = new_session.session_id
+        session_id_str = str(session_id)
 
     if cfg.get("rag_enabled") and user_id:
         last_user = next(
             (m.content for m in reversed(chat_messages) if m.role == "user"), ""
         )
-        sid = UUID(session_id_str) if session_id_str else None
-        chat_messages = _inject_rag_context(chat_messages, user_id, sid, last_user)
+        chat_messages, session_id = _inject_rag_context(chat_messages, user_id, session_id, last_user)
+        session_id_str = str(session_id)
 
     msg_id = f"msg_{uuid.uuid4().hex[:24]}"
     import json
@@ -329,11 +407,11 @@ def messages_stream(req: AnthropicMessageRequest, user_id: UUID | None) -> Itera
     # message_stop
     yield f"event: message_stop\ndata: {json.dumps({'type': 'message_stop'})}\n\n".encode()
 
-    # 回写记忆
-    if cfg.get("rag_enabled") and user_id and session_id_str:
+    # 只要有 user_id 和 session_id 就回写记忆，不局限于 rag_enabled
+    if user_id and session_id_str:
         full_reply = "".join(chunks)
         last_user = next(
-            (m.content for m in reversed(req.messages) if m.role == "user"), ""
+            (_extract_text(m.content) for m in reversed(req.messages) if m.role == "user"), ""
         )
         _writeback_memory(user_id, session_id_str, last_user, full_reply)
 
@@ -347,10 +425,27 @@ def list_models_openai() -> dict:
     rows = mc_repo.list_by_type("llm", only_enabled=True)
     models = []
     for row in rows:
+        created_ts = int(row["created_at"].timestamp()) if row.get("created_at") else _now_ts()
         models.append({
             "id": row["model_name"],
             "object": "model",
-            "created": int(row["created_at"].timestamp()) if row.get("created_at") else _now_ts(),
+            "created": created_ts,
             "owned_by": row.get("name", "system"),
+            "permission": [{
+                "id": f"modelperm-{uuid.uuid4().hex[:12]}",
+                "object": "model_permission",
+                "created": created_ts,
+                "allow_create_engine": False,
+                "allow_sampling": True,
+                "allow_logprobs": False,
+                "allow_search_indices": False,
+                "allow_view": True,
+                "allow_fine_tuning": False,
+                "organization": "*",
+                "group": None,
+                "is_blocking": False,
+            }],
+            "root": row["model_name"],
+            "parent": None,
         })
     return {"object": "list", "data": models}

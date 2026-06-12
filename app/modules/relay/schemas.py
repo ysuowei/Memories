@@ -21,6 +21,8 @@ class OpenAIChatRequest(BaseModel):
     frequency_penalty: float | None = None
     presence_penalty: float | None = None
     stop: str | list[str] | None = None
+    n: int | None = None
+    user: str | None = None
     # 扩展字段：支持 RAG 记忆注入
     session_id: str | None = None
 
@@ -40,6 +42,7 @@ class OpenAIChoice(BaseModel):
     index: int = 0
     message: OpenAIChoiceMessage
     finish_reason: str | None = "stop"
+    logprobs: dict | None = None
 
 
 class OpenAIChatResponse(BaseModel):
@@ -49,6 +52,7 @@ class OpenAIChatResponse(BaseModel):
     model: str
     choices: list[OpenAIChoice]
     usage: OpenAIUsage | None = None
+    system_fingerprint: str | None = None
 
 
 class OpenAIDelta(BaseModel):
@@ -60,6 +64,7 @@ class OpenAIStreamChoice(BaseModel):
     index: int = 0
     delta: OpenAIDelta
     finish_reason: str | None = None
+    logprobs: dict | None = None
 
 
 class OpenAIChatChunk(BaseModel):
@@ -68,6 +73,7 @@ class OpenAIChatChunk(BaseModel):
     created: int
     model: str
     choices: list[OpenAIStreamChoice]
+    system_fingerprint: str | None = None
 
 
 # ── Anthropic 格式 ───────────────────────────────────────
@@ -80,12 +86,17 @@ class AnthropicMessage(BaseModel):
 class AnthropicMessageRequest(BaseModel):
     model: str
     messages: list[AnthropicMessage]
-    system: str | None = None
+    # Claude Code / cc-switch 会以内容块数组形式发送 system，需同时兼容字符串与数组
+    system: str | list | None = None
     stream: bool = False
     max_tokens: int = 4096
     temperature: float | None = None
     top_p: float | None = None
+    top_k: int | None = None
     stop_sequences: list[str] | None = None
+    metadata: dict | None = None
+    tools: list | None = None
+    tool_choice: dict | None = None
     # 扩展字段
     session_id: str | None = None
 
@@ -108,7 +119,8 @@ class AnthropicMessageResponse(BaseModel):
     model: str
     stop_reason: str | None = "end_turn"
     stop_sequence: str | None = None
-    usage: AnthropicUsage | None = None
+    usage: AnthropicUsage
+    system_fingerprint: str | None = None
 
 
 # ── 管理端 ───────────────────────────────────────────────
