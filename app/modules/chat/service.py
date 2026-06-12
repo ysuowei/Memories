@@ -20,17 +20,25 @@ from app.shared import config
 logger = logging.getLogger(__name__)
 
 
-def _resolve_model(requested: str | None) -> str | None:
-    """白名单校验：不在 DB 启用的 LLM 配置中则忽略，回退到 active 默认模型。"""
-    if requested is None:
-        return None
-    from app.modules.model_config import repository as mc_repo
+def _resolve_provider_config(model_config_id: UUID | None, model_name: str | None):
+    """解析请求中的模型选择，返回完整 ActiveProvider 或 None（走 active 默认）。
 
-    enabled_rows = mc_repo.list_by_type("llm", only_enabled=True)
-    allowed = {row["model_name"] for row in enabled_rows}
-    if requested in allowed:
-        return requested
-    logger.warning("requested model %r not in allowlist, falling back to default", requested)
+    优先级：model_config_id > model_name > None。
+    """
+    from app.modules.model_config import service as mc_service
+
+    if model_config_id is not None:
+        return mc_service.get_provider_by_id(model_config_id)
+
+    if model_name is not None:
+        provider = mc_service.get_provider_by_model_name("llm", model_name)
+        if provider is not None:
+            return provider
+        logger.warning(
+            "requested model %r not found in enabled configs, falling back to active default",
+            model_name,
+        )
+
     return None
 
 
@@ -38,7 +46,8 @@ def chat_sync(req: ChatRequest, *, user_id: UUID) -> ChatResponse:
     """非流式对话（任务 3.3.2：user_id 从 JWT token 提取）。"""
     session_id, retrieved = chain.retrieve_step(req, user_id=user_id)
     messages = chain.build_step(req.message, retrieved)
-    reply = chain.generate_step_sync(messages, model=_resolve_model(req.model))
+    provider = _resolve_provider_config(req.model_config_id, req.model)
+    reply = chain.generate_step_sync(messages, provider=provider)
 
     saved = chain.writeback_step(
         user_id=user_id,
@@ -73,8 +82,9 @@ def chat_stream(req: ChatRequest, *, user_id: UUID) -> Iterator[bytes]:
         session_id, retrieved = chain.retrieve_step(req, user_id=user_id)
         messages = chain.build_step(req.message, retrieved)
 
+        provider = _resolve_provider_config(req.model_config_id, req.model)
         chunks: list[str] = []
-        for delta in chain.generate_step_stream(messages, model=_resolve_model(req.model)):
+        for delta in chain.generate_step_stream(messages, provider=provider):
             chunks.append(delta)
             yield _sse_event("delta", {"text": delta})
 

@@ -286,14 +286,17 @@ def chat_complete(
     messages: list[ChatMessage],
     *,
     model: str | None = None,
+    provider: "Any | None" = None,
     max_tokens: int | None = None,
     temperature: float | None = None,
 ) -> str:
-    """非流式 chat completion。按激活配置的 api_type 分发协议。"""
+    """非流式 chat completion。若传入 provider 则使用其连接信息，否则走 active 默认。"""
     if not messages:
         raise ValueError("chat_complete() requires at least one message")
 
-    provider = _resolve_provider()
+    if provider is None:
+        provider = _resolve_provider()
+
     if provider.api_type == "anthropic":
         return _anthropic_chat_complete(
             provider.base_url, provider.api_key, provider.model_name, messages,
@@ -309,14 +312,17 @@ def chat_complete_stream(
     messages: list[ChatMessage],
     *,
     model: str | None = None,
+    provider: "Any | None" = None,
     max_tokens: int | None = None,
     temperature: float | None = None,
 ) -> Iterator[str]:
-    """流式 chat completion。按激活配置的 api_type 分发协议。"""
+    """流式 chat completion。若传入 provider 则使用其连接信息，否则走 active 默认。"""
     if not messages:
         raise ValueError("chat_complete_stream() requires at least one message")
 
-    provider = _resolve_provider()
+    if provider is None:
+        provider = _resolve_provider()
+
     if provider.api_type == "anthropic":
         return _anthropic_chat_stream(
             provider.base_url, provider.api_key, provider.model_name, messages,

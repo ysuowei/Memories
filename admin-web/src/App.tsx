@@ -11,6 +11,7 @@ import { Sessions } from '@/pages/Sessions';
 import { Chat } from '@/pages/Chat';
 import { Memories } from '@/pages/Memories';
 import { ModelConfigs } from '@/pages/ModelConfigs';
+import { RelaySettings } from '@/pages/RelaySettings';
 
 const App: React.FC = () => {
   const { initFromStorage } = useAuthStore();
@@ -52,6 +53,9 @@ const App: React.FC = () => {
 
                       {/* 模型配置（管理员） */}
                       <Route path="/model-configs" element={<ModelConfigs />} />
+
+                      {/* 中转设置（管理员） */}
+                      <Route path="/relay-settings" element={<RelaySettings />} />
                     </Routes>
                   </Layout>
                 </ProtectedRoute>

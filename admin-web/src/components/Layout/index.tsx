@@ -56,6 +56,12 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
             label: '模型配置',
             onClick: () => navigate('/model-configs'),
           },
+          {
+            key: '/relay-settings',
+            icon: <ApiOutlined />,
+            label: '中转接口',
+            onClick: () => navigate('/relay-settings'),
+          },
         ]
       : []),
   ];
@@ -66,6 +72,7 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
     if (location.pathname.startsWith('/sessions')) return '/sessions';
     if (location.pathname.startsWith('/memories')) return '/memories';
     if (location.pathname.startsWith('/model-configs')) return '/model-configs';
+    if (location.pathname.startsWith('/relay-settings')) return '/relay-settings';
     return location.pathname;
   };
 

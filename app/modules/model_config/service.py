@@ -39,6 +39,7 @@ logger = logging.getLogger(__name__)
 
 # ── 缓存 ─────────────────────────────────────────────────
 _CACHE_PREFIX = "model_cfg_active:"
+_CACHE_ID_PREFIX = "model_cfg_id:"
 _CACHE_TTL_SECONDS = 60
 
 
@@ -84,6 +85,45 @@ def _cache_invalidate(provider_type: str) -> None:
         database.get_redis().delete(_CACHE_PREFIX + provider_type)
     except Exception as exc:  # noqa: BLE001
         logger.debug("model_config cache invalidate failed: %s", exc)
+
+
+def _cache_invalidate_id(config_id: UUID) -> None:
+    try:
+        database.get_redis().delete(_CACHE_ID_PREFIX + str(config_id))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("model_config id cache invalidate failed: %s", exc)
+
+
+def _cache_get_by_id(config_id: UUID) -> ActiveProvider | None:
+    try:
+        raw = database.get_redis().get(_CACHE_ID_PREFIX + str(config_id))
+    except Exception:  # noqa: BLE001
+        return None
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw)
+        return ActiveProvider(
+            provider_type=data["provider_type"],
+            api_type=data.get("api_type", "openai"),
+            name=data["name"],
+            base_url=data["base_url"],
+            api_key=data["api_key"],
+            model_name=data["model_name"],
+        )
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
+def _cache_put_by_id(config_id: UUID, p: ActiveProvider) -> None:
+    try:
+        database.get_redis().set(
+            _CACHE_ID_PREFIX + str(config_id),
+            json.dumps(p.__dict__),
+            ex=_CACHE_TTL_SECONDS,
+        )
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _cache_get(provider_type: str) -> ActiveProvider | None:
@@ -148,6 +188,54 @@ def get_active_provider(provider_type: str) -> ActiveProvider:
     )
     _cache_put(provider)
     return provider
+
+
+def get_provider_by_id(config_id: UUID) -> ActiveProvider:
+    """按 config_id 精确查找 provider（用于对话接口模型路由）。
+
+    Raises:
+        NotFoundError: 配置不存在
+        ValidationError: 配置已禁用
+    """
+    cached = _cache_get_by_id(config_id)
+    if cached is not None:
+        return cached
+
+    row = repository.get(config_id)
+    if row is None:
+        raise NotFoundError("model config not found")
+    if not row["enabled"]:
+        raise ValidationError("model config is disabled")
+
+    provider = ActiveProvider(
+        provider_type=row["provider_type"],
+        api_type=row.get("api_type", "openai"),
+        name=row["name"],
+        base_url=row["base_url"],
+        api_key=crypto.decrypt(row["api_key_encrypted"]),
+        model_name=row["model_name"],
+    )
+    _cache_put_by_id(config_id, provider)
+    return provider
+
+
+def get_provider_by_model_name(provider_type: str, model_name: str) -> ActiveProvider | None:
+    """按 model_name 模糊匹配 enabled 配置，优先 active 记录。
+
+    多条匹配时取排序第一条（is_active DESC）。无匹配返回 None。
+    """
+    rows = repository.get_enabled_by_model_name(provider_type, model_name)
+    if not rows:
+        return None
+    row = rows[0]
+    return ActiveProvider(
+        provider_type=row["provider_type"],
+        api_type=row.get("api_type", "openai"),
+        name=row["name"],
+        base_url=row["base_url"],
+        api_key=crypto.decrypt(row["api_key_encrypted"]),
+        model_name=row["model_name"],
+    )
 
 
 def list_enabled_models(provider_type: str) -> list[str]:
@@ -236,6 +324,7 @@ def update_config(config_id: UUID, req: ModelConfigUpdate) -> ModelConfigRespons
     )
     if row is None:
         raise NotFoundError("model config not found")
+    _cache_invalidate_id(config_id)
     if existing["is_active"]:
         _cache_invalidate(existing["provider_type"])
     return _row_to_response(row)
@@ -251,6 +340,7 @@ def activate_config(config_id: UUID) -> ModelConfigResponse:
     if row is None:
         raise NotFoundError("model config not found")
     _cache_invalidate(row["provider_type"])
+    _cache_invalidate_id(config_id)
     return _row_to_response(row)
 
 
@@ -263,6 +353,7 @@ def delete_config(config_id: UUID) -> None:
     if not repository.remove(config_id):
         raise NotFoundError("model config not found")
     _cache_invalidate(existing["provider_type"])
+    _cache_invalidate_id(config_id)
 
 
 # ── 连通性测试 ───────────────────────────────────────────

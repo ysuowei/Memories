@@ -35,9 +35,18 @@ export const getChatStreamConfig = (
 };
 
 // 模型列表
+export interface ModelConfigItem {
+  config_id: string;
+  model_name: string;
+  name: string;
+  api_type: string;
+}
+
 export interface ModelListResponse {
   models: string[];
   default: string;
+  configs: ModelConfigItem[];
+  default_config_id: string | null;
 }
 
 export const fetchModels = async (): Promise<ModelListResponse> => {

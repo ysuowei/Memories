@@ -1,20 +1,24 @@
 import { create } from 'zustand';
-import { fetchModels } from '@/api/chat';
+import { fetchModels, ModelConfigItem } from '@/api/chat';
 
 interface ModelState {
   models: string[];
+  configs: ModelConfigItem[];
   defaultModel: string | null;
-  selectedModel: string | null;
+  defaultConfigId: string | null;
+  selectedConfigId: string | null;
   loading: boolean;
   loaded: boolean;
   loadModels: () => Promise<void>;
-  setModel: (m: string) => void;
+  setConfigId: (id: string) => void;
 }
 
 export const useModelStore = create<ModelState>((set, get) => ({
   models: [],
+  configs: [],
   defaultModel: null,
-  selectedModel: null,
+  defaultConfigId: null,
+  selectedConfigId: null,
   loading: false,
   loaded: false,
   loadModels: async () => {
@@ -24,13 +28,15 @@ export const useModelStore = create<ModelState>((set, get) => ({
       const data = await fetchModels();
       set({
         models: data.models,
+        configs: data.configs ?? [],
         defaultModel: data.default,
-        selectedModel: get().selectedModel ?? data.default,
+        defaultConfigId: data.default_config_id ?? null,
+        selectedConfigId: get().selectedConfigId ?? data.default_config_id ?? null,
         loaded: true,
       });
     } finally {
       set({ loading: false });
     }
   },
-  setModel: (m) => set({ selectedModel: m }),
+  setConfigId: (id) => set({ selectedConfigId: id }),
 }));

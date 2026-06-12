@@ -55,30 +55,51 @@ def chat(
 
 @router.get("/models")
 def list_models(current_user: dict = Depends(get_current_user)) -> dict:
-    """返回前端可选的 LLM 模型白名单 + 默认模型。
+    """返回前端可选的 LLM 模型配置列表。
 
-    数据源：admin/model-configs（DB），enabled=true 的全部 LLM 配置构成白名单，
-    is_active=true 的那条作为默认。需登录访问。
+    响应字段：
+    - configs: 完整配置数组（config_id / model_name / name / api_type）
+    - default_config_id: active 配置的 id
+    - models: model_name 去重列表（向后兼容）
+    - default: active 配置的 model_name（向后兼容）
     """
     _ = current_user
     from app.modules.model_config import repository as mc_repo
     from app.modules.model_config import service as mc_service
 
     rows = mc_repo.list_by_type("llm", only_enabled=True)
+
+    configs = []
     models = []
     seen: set[str] = set()
+    default_config_id = None
+
     for row in rows:
+        configs.append({
+            "config_id": str(row["id"]),
+            "model_name": row["model_name"],
+            "name": row["name"],
+            "api_type": row.get("api_type", "openai"),
+        })
+        if row["is_active"]:
+            default_config_id = str(row["id"])
         name = row["model_name"]
-        if name in seen:
-            continue
-        seen.add(name)
-        models.append(name)
+        if name not in seen:
+            seen.add(name)
+            models.append(name)
 
     default = None
     try:
-        default = mc_service.get_active_provider("llm").model_name
+        active = mc_service.get_active_provider("llm")
+        default = active.model_name
+        if default_config_id is None:
+            default_config_id = None
     except Exception:  # noqa: BLE001
-        # 未激活时默认值返回 None；前端自行兜底
         default = models[0] if models else None
 
-    return {"models": models, "default": default}
+    return {
+        "configs": configs,
+        "default_config_id": default_config_id,
+        "models": models,
+        "default": default,
+    }

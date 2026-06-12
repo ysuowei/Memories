@@ -432,16 +432,17 @@ def conflict_resolution(memories: list, threshold: float = 0.85) -> list:
 
 - 对话处理（流式 SSE / 非流式 JSON）
 - RAG 链路编排（检索 → 构建 Prompt → LLM 生成 → 回写记忆）
+- **模型路由中转**：根据请求中的 `model_config_id` 精确路由到对应 provider 配置（支持 OpenAI 兼容 / Anthropic 原生协议）
 - Prompt 模板管理
 
 ### 文件结构
 
 ```
 chat/
-├── router.py          # POST /chat
+├── router.py          # POST /chat + GET /chat/models
 ├── schemas.py         # ChatRequest / ChatResponse
-├── chain.py           # RAG 四步纯函数管道
-└── service.py         # chat_sync / chat_stream
+├── chain.py           # RAG 四步纯函数管道（generate_step 支持 provider 透传）
+└── service.py         # chat_sync / chat_stream + _resolve_provider_config
 ```
 
 ### RAG 链路（四步管道）
@@ -530,19 +531,79 @@ async def chat_stream(
     yield f"event: done\ndata: {{}}\n\n"
 ```
 
+### 模型路由中转
+
+对话接口支持多协议（OpenAI 兼容 / Anthropic 原生）中转，通过 `model_config_id` 精确路由到目标 provider。
+
+**解析优先级**（`service._resolve_provider_config`）：
+
+```
+model_config_id (UUID)   → get_provider_by_id() 精确命中，含 Redis 缓存
+    ↓ 未传
+model (string)           → get_provider_by_model_name("llm", model) 模糊匹配
+    ↓ 未传 / 无匹配
+None                     → 走 active 默认配置（完全向后兼容）
+```
+
+**协议分发**（`shared/llm.py`）：
+
+```python
+# 根据 provider.api_type 自动选择协议
+if provider.api_type == "anthropic":
+    # POST {base_url}/messages（Anthropic Messages API）
+    # system 单独传，支持 content_block_delta 流式
+else:
+    # POST {base_url}/chat/completions（OpenAI 兼容）
+    # 标准 SSE data: {...} 流式
+```
+
+**向后兼容**：
+
+| 客户端 | 行为 |
+|--------|------|
+| 新前端发 `model_config_id` | 精确路由到对应配置 |
+| 旧前端只发 `model`（字符串） | 按 model_name 匹配 enabled 配置，优先 active |
+| 什么都不传 | 走 active 默认（完全不变） |
+
 ### API 接口
 
 | 路由 | 方法 | 功能 | 认证 |
 |---|---|---|---|
 | `/chat` | POST | 对话（流式 SSE / 非流式 JSON） | ✅ |
+| `/chat/models` | GET | 可用模型配置列表 | ✅ |
 
-**请求示例**：
+**对话请求示例**：
 ```json
 POST /chat
 {
   "session_id": "123e4567-e89b-12d3-a456-426614174000",
   "message": "如何部署项目？",
-  "stream": true
+  "stream": true,
+  "model_config_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+}
+```
+
+**模型列表响应示例**：
+```json
+GET /chat/models
+{
+  "configs": [
+    {
+      "config_id": "a1b2c3d4-...",
+      "model_name": "deepseek-ai/DeepSeek-V3",
+      "name": "DeepSeek V3",
+      "api_type": "openai"
+    },
+    {
+      "config_id": "b2c3d4e5-...",
+      "model_name": "claude-sonnet-4-20250514",
+      "name": "Claude Sonnet",
+      "api_type": "anthropic"
+    }
+  ],
+  "default_config_id": "a1b2c3d4-...",
+  "models": ["deepseek-ai/DeepSeek-V3", "claude-sonnet-4-20250514"],
+  "default": "deepseek-ai/DeepSeek-V3"
 }
 ```
 

@@ -31,6 +31,8 @@ from app.modules.admin.router import router as admin_router
 from app.modules.export.router import router as export_router
 from app.modules.model_config.router import router as model_config_router
 from app.modules.model_config.seed import seed_from_env
+from app.modules.relay.router import relay_router
+from app.modules.relay.router import admin_router as relay_admin_router
 
 setup_logging()
 logger = logging.getLogger(__name__)
@@ -100,6 +102,8 @@ app.include_router(export_router, prefix="/memories", tags=["export"])
 app.include_router(auth_router, prefix="/auth", tags=["auth"])
 app.include_router(admin_router, prefix="/admin", tags=["admin"])
 app.include_router(model_config_router, prefix="/admin/model-configs", tags=["model-config"])
+app.include_router(relay_router, prefix="/v1", tags=["relay"])
+app.include_router(relay_admin_router, prefix="/admin/relay-settings", tags=["relay-admin"])
 
 
 @app.get("/health")

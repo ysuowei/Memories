@@ -41,6 +41,25 @@ def list_by_type(provider_type: str, *, only_enabled: bool = False) -> list[dict
     return [dict(r._mapping) for r in rows]
 
 
+def get_enabled_by_model_name(provider_type: str, model_name: str) -> list[dict[str, Any]]:
+    """查找指定 provider_type 下 model_name 匹配且 enabled 的配置，active 优先。"""
+    engine = db.get_engine()
+    stmt = (
+        select(model_configs)
+        .where(
+            and_(
+                model_configs.c.provider_type == provider_type,
+                model_configs.c.model_name == model_name,
+                model_configs.c.enabled.is_(True),
+            )
+        )
+        .order_by(desc(model_configs.c.is_active), model_configs.c.created_at)
+    )
+    with engine.connect() as conn:
+        rows = conn.execute(stmt).all()
+    return [dict(r._mapping) for r in rows]
+
+
 def get(config_id: UUID) -> dict[str, Any] | None:
     engine = db.get_engine()
     with engine.connect() as conn:

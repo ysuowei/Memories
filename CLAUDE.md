@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-> 全程使用中文沟通、注释、提交信息。
+> 全程必须使用中文沟通、注释、提交信息。
 
 ## 项目概述
 

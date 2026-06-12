@@ -114,7 +114,7 @@ def ensure_collection() -> Collection:
     else:
         _maybe_reindex(collection)
 
-    collection.load()
+    collection.load(_async=True)
     return collection
 
 

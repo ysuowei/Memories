@@ -16,8 +16,9 @@ class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1)
     # None 表示走 .env LLM_STREAM_ENABLED 默认；显式 True/False 时由请求体覆盖
     stream: bool | None = None
-    # None 表示用 DB 中 LLM 激活配置的默认模型；前端切换模型时携带，
-    # 必须在 DB 中 enabled=true 的 LLM 配置内（白名单），否则忽略并回退默认
+    # 优先使用 model_config_id 精确路由到对应配置；
+    # 若未传则 fallback 到 model（按 model_name 模糊匹配）；都没有则走 active 默认
+    model_config_id: UUID | None = None
     model: str | None = None
 
 

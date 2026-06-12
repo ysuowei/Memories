@@ -33,13 +33,40 @@
 - **`stores/authStore`、`Layout`** — `is_admin=true` 才显示「模型配置」菜单
 - **`App.tsx`** — `/model-configs` 路由
 
+#### 后端 — 对话接口多配置中转路由
+
+- **`app/modules/chat/schemas.py`** — `ChatRequest` 新增 `model_config_id: UUID | None` 字段
+  - 优先级：`model_config_id` > `model`（字符串） > active 默认
+- **`app/modules/model_config/service.py`** — 新增两个路由方法 + per-id 缓存
+  - `get_provider_by_id(config_id)` — 精确查找，带 Redis 缓存（`model_cfg_id:{id}`，TTL 60s）
+  - `get_provider_by_model_name(provider_type, model_name)` — 按 model_name 模糊匹配 enabled 配置，active 优先
+- **`app/modules/model_config/repository.py`** — 新增 `get_enabled_by_model_name(provider_type, model_name)`
+- **`app/modules/chat/service.py`** — `_resolve_model()` 替换为 `_resolve_provider_config(model_config_id, model)`，返回完整 `ActiveProvider` 或 None
+- **`app/modules/chat/chain.py`** — `generate_step_sync/stream` 新增 `provider` 参数透传至 LLM 层
+- **`app/shared/llm.py`** — `chat_complete / chat_complete_stream` 新增可选 `provider` 参数
+  - 传入时直接使用其连接信息，不再调 `get_active_provider`
+  - 按 `provider.api_type` 分发：`openai` → `/chat/completions`；`anthropic` → `/messages`
+- **`app/modules/chat/router.py`** `GET /chat/models` — 响应扩展：
+  - 新增 `configs` 数组（`config_id` / `model_name` / `name` / `api_type`）
+  - 新增 `default_config_id`（active 配置的 UUID）
+  - 保留 `models` / `default` 向后兼容字段
+
+#### 前端 — 模型配置选择器
+
+- **`admin-web/src/api/chat.ts`** — 新增 `ModelConfigItem` 接口 + `ModelListResponse` 扩展
+- **`admin-web/src/stores/modelStore.ts`** — 重写为 config-based 选择
+  - 状态：`configs` / `selectedConfigId` / `defaultConfigId`
+  - 方法：`loadModels()` / `setConfigId(id)`
+- **`admin-web/src/pages/Chat/components/MessageInput.tsx`** — 下拉改为渲染 configs（显示 `name (model_name)`），选择时设 `config_id`
+- **`admin-web/src/pages/Chat/hooks/useChatSession.ts`** — 发送消息 body 携带 `model_config_id`
+
 ### 变更
 
 - `app/shared/embeddings.py` / `reranker.py` / `llm.py`
   - 不再硬读 `config.*_API_BASE_URL / *_API_KEY / *_MODEL`，改为运行时调用 `model_config.service.get_active_provider(...)`
   - 嵌入缓存 key 携带「当前激活模型名」，激活模型变更时缓存自动隔离
 - `app/modules/chat/router.py` `GET /chat/models` — 数据源由 `LLM_ALLOWED_MODELS`(env CSV) 改为 DB 中 `provider_type=llm AND enabled=true` 的全部记录；默认值取激活配置
-- `app/modules/chat/service.py` `_resolve_model` — 白名单校验改读 DB
+- `app/modules/chat/service.py` `_resolve_model` → `_resolve_provider_config` — 白名单校验改为精确/模糊路由
 - `app/shared/config.py` — 移除 `LLM_ALLOWED_MODELS` 常量；`*_API_BASE_URL / *_API_KEY / *_MODEL` 仅供首次启动种子使用
 - `.env` / `.env.example` — 增加 `MODEL_CONFIG_FERNET_KEY`；标注 `*_API_*` / `*_MODEL` 为「首启种子，运行时读 DB」
 

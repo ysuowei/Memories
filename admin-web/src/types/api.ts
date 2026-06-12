@@ -30,7 +30,8 @@ export interface ChatRequest {
   session_id?: string;  // 后端 UUID | None，前端传 string 或不传
   message: string;      // 对齐后端必填字段（原 user_query）
   stream?: boolean;
-  model?: string;       // 模型切换：在后端 LLM_ALLOWED_MODELS 白名单内
+  model?: string;       // 旧兼容：纯 model_name 字符串
+  model_config_id?: string;  // 优先：精确路由到指定配置
 }
 
 export interface ChatResponse {

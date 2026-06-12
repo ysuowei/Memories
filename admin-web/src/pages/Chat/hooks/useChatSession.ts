@@ -18,7 +18,7 @@ import { BackendSSETransport } from '@/lib/chatTransport';
 export const useChatSession = (sessionId: string | undefined) => {
   const navigate = useNavigate();
   const { setCurrentSession, createSession } = useSessionStore();
-  const { selectedModel, loadModels } = useModelStore();
+  const { selectedConfigId, loadModels } = useModelStore();
 
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(sessionId ?? null);
   const [isCreatingSession, setIsCreatingSession] = useState(false);
@@ -101,7 +101,7 @@ export const useChatSession = (sessionId: string | undefined) => {
       setIsCreatingSession(false);
     }
 
-    sendMessage({ text }, { body: selectedModel ? { model: selectedModel } : {} });
+    sendMessage({ text }, { body: selectedConfigId ? { model_config_id: selectedConfigId } : {} });
   };
 
   const handleRetry = () => {
