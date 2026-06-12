@@ -82,6 +82,7 @@ app/
 │   ├── chat/               # 对话入口（RAG chain: retrieve → build → generate → writeback）
 │   ├── admin/              # 管理员接口（用户 / 统计 / 全局记忆 / 归档 / 提炼）
 │   ├── model_config/       # 模型连接配置（LLM / 嵌入 / 重排）入库 + Fernet 加密 + 多配置激活
+│   ├── relay/              # OpenAI / Anthropic 兼容中转接口（/v1/chat/completions, /v1/messages）+ 认证 + 设置管理
 │   └── export/             # 导出功能（Markdown / JSON，含图谱）
 ```
 
@@ -97,6 +98,7 @@ admin-web/src/
 ├── pages/Sessions/         # 会话列表
 └── pages/Memories/         # 记忆管理（列表 / 搜索 / 批量操作 / 合并 / 导入 Markdown / 导出 / 知识图谱）
 └── pages/ModelConfigs/     # 管理员模型配置（LLM / 嵌入 / 重排 多配置切换）
+└── pages/RelaySettings/    # 管理员中转设置（认证开关 / API Keys / IP 白名单）
 ```
 
 ### 核心数据流（RAG 链路）
@@ -122,6 +124,7 @@ admin-web/src/
 - **迁移文件**：`migrations/` 目录，按序号命名（0001_init.sql, 0002_...），lifespan 启动时自动执行
 - **memory 路由路径优先级**：固定路径端点（`/search`, `/batch-delete`, `/graph` 等）必须在 `/{memory_id}` 动态路径之前注册
 - **模型配置入库**：LLM / 嵌入 / 重排的 base_url / api_key / model_name 走 DB（表 `model_configs`），api_key 用 Fernet 加密；上层调用 `model_config.service.get_active_provider(provider_type)` 获取激活配置（带 60s Redis 缓存）。`.env` 中的 `*_API_BASE_URL / *_API_KEY / *_MODEL` 仅作首启种子，运行期不再读取
+- **中转接口**：`/v1/chat/completions`（OpenAI 格式）和 `/v1/messages`（Anthropic 格式）挂载在 `app/modules/relay/`；认证/RAG 开关通过 `/admin/relay-settings` 管理，设置存 `relay_settings` 表（Redis 60s 缓存）；API Key 以 SHA-256 哈希存 `relay_api_keys` 表
 - **Git 提交**：默认不自动提交，仅当用户明确要求时才 commit
 
 ## 服务端口

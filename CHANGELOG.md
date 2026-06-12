@@ -10,6 +10,42 @@
 
 ### 新增
 
+#### 后端 — OpenAI / Anthropic 兼容中转接口
+
+- **`migrations/0008_add_relay_settings.sql`** — 新增 `relay_settings` 表（key/value 结构）和 `relay_api_keys` 表
+  - `relay_settings` 存储 `auth_enabled` / `rag_enabled` / `ip_whitelist` 三项配置
+  - `relay_api_keys` 存储 API Key（SHA-256 哈希存储，前缀 `sk-relay-`）+ `last_used_at` 自动更新
+- **`app/modules/relay/` 模块**
+  - `router.py` — `/v1/chat/completions`（OpenAI 格式）、`/v1/messages`（Anthropic 格式）、`/v1/models`；管理员接口 `/admin/relay-settings` CRUD + API Key 生成/列表/删除/启停
+  - `schemas.py` — `OpenAIChatRequest/Response/Chunk`、`AnthropicMessageRequest/Response/StreamEvent` Pydantic 模型
+  - `service.py` — 核心路由逻辑：按 `model` 字段匹配 `model_config`（精确 → 模糊 → active fallback）→ 调用 `shared/llm.py` → 格式转换回客户端期望的协议；支持同步和 SSE 流式两条路径
+  - `auth.py` — 中转专用认证：IP 白名单检查 + Bearer API Key 验证（SHA-256 比对）；`auth_enabled=false` 时直接放行
+  - `settings.py` — `relay_settings` 表 CRUD + Redis 缓存（TTL 60s，写后立即失效）
+- **`app/main.py`** — 注册 `/v1` 前缀路由（中转接口）
+- **`app/shared/milvus.py`** — `collection.load()` 改为 `_async=True`，修复 lifespan 启动阻塞问题
+
+#### 前端 — 中转设置管理页
+
+- **`admin-web/src/pages/RelaySettings/index.tsx`** — 管理员专属页面
+  - 认证开关（`auth_enabled`）、RAG 开关（`rag_enabled`）
+  - API Keys 表格：生成新 Key（一次性明文展示）、启用/禁用、删除
+  - IP 白名单 Tag 编辑器
+  - 接入信息面板：Base URL、支持的端点格式、示例 curl 命令
+- **`admin-web/src/api/relay.ts`** — 封装 6 个管理端点
+- **`admin-web/src/components/Layout/index.tsx`** — 管理员侧边栏新增「中转设置」菜单项
+- **`admin-web/src/App.tsx`** — 注册 `/relay-settings` 路由
+
+### 变更
+
+- `app/shared/milvus.py` — `ensure_collection()` 的 `collection.load()` 改为异步触发，不再阻塞 lifespan
+
+### 升级须知
+
+- 无需额外配置，默认 `auth_enabled=false` / `rag_enabled=false`，启动即可通过 `/v1/chat/completions` 中转调用
+- 第三方客户端（OpenAI SDK、Anthropic SDK、Cursor、Continue 等）将 `base_url` 指向 `http://<host>:8000/v1` 即可接入
+
+---
+
 #### 后端 — 模型配置入库
 
 - **`migrations/0006_add_model_configs.sql`**：新增 `model_configs` 表

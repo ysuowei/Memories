@@ -15,6 +15,8 @@ app/modules/
 ├── memory/                # 记忆域
 ├── retrieval/             # 检索域（无 HTTP 路由）
 ├── chat/                  # 对话域
+├── relay/                 # 中转接口域（OpenAI/Anthropic 兼容）
+├── model_config/          # 模型配置域（多 provider 管理）
 └── admin/                 # 管理员域
 ```
 
@@ -665,15 +667,377 @@ async def list_users(current_user: dict = Depends(get_current_admin)):
 
 ---
 
+## 🔄 中转接口域（relay/）
+
+### 模块职责
+
+- **OpenAI 兼容接口**：`POST /v1/chat/completions` + `GET /v1/models`
+- **Anthropic 兼容接口**：`POST /v1/messages`
+- **中转认证**：API Key 验证 + IP 白名单 + 可开关认证
+- **可选 RAG**：`rag_enabled` 开关控制是否注入记忆上下文
+- **记忆回写**：中转产生的对话也会保存到用户的记忆库
+
+### 文件结构
+
+```
+relay/
+├── router.py          # /v1/* + /admin/relay-settings/*
+├── schemas.py         # OpenAIChatRequest/Response + AnthropicMessageRequest/Response
+├── service.py         # 核心逻辑：认证 → 可选 RAG → 路由 → 格式转换
+├── auth.py            # API Key 验证 + IP 白名单
+└── settings.py        # relay_settings 表 CRUD + Redis 缓存
+```
+
+### 记忆注入实现（_inject_rag_context）
+
+```python
+# relay/service.py
+def _inject_rag_context(
+    chat_messages: list[ChatMessage],
+    user_id: UUID,
+    session_id: UUID | None,
+    query: str
+) -> list[ChatMessage]:
+    """注入 RAG 记忆上下文，复用 retrieval pipeline。"""
+    
+    # 1. 无 session_id 时自动创建
+    if session_id is None:
+        new_session = create_session(SessionCreate(user_id=user_id, title=None))
+        session_id = new_session.id
+    
+    # 2. 复用 retrieval service 检索记忆
+    retrieved = retrieve_memories(RetrieveQuery(
+        user_id=user_id,
+        session_id=session_id,
+        query=query,
+    ))
+    
+    # 3. 无记忆直接返回
+    if not retrieved:
+        return chat_messages
+    
+    # 4. 格式化记忆文本
+    docs_text = prompts.format_docs(retrieved)
+    
+    # 5. 注入到 system message
+    augmented: list[ChatMessage] = []
+    injected = False
+    for msg in chat_messages:
+        if msg.role == "system" and not injected:
+            # 追加到现有 system message
+            augmented.append(ChatMessage(
+                role="system",
+                content=f"{msg.content}\n{docs_text}",
+            ))
+            injected = True
+        else:
+            augmented.append(msg)
+    
+    # 6. 无 system message 则新建
+    if not injected:
+        augmented.insert(0, ChatMessage(
+            role="system",
+            content=f"{prompts.SYSTEM_PROMPT}\n{docs_text}",
+        ))
+    
+    return augmented
+```
+
+### 中转请求扩展字段
+
+**OpenAI 格式**：
+```python
+class OpenAIChatRequest(BaseModel):
+    model: str
+    messages: list[OpenAIChatMessage]
+    stream: bool = False
+    temperature: float | None = None
+    max_tokens: int | None = None
+    # 扩展字段：指定会话以使用 RAG
+    session_id: str | None = None
+```
+
+**Anthropic 格式**：
+```python
+class AnthropicMessageRequest(BaseModel):
+    model: str
+    messages: list
+    system: str | None = None
+    stream: bool = False
+    max_tokens: int = 4096
+    temperature: float | None = None
+    # 扩展字段：指定会话以使用 RAG
+    session_id: str | None = None
+```
+
+### 中转完整流程（OpenAI 非流式）
+
+```python
+# relay/service.py
+def chat_completions(req: OpenAIChatRequest, user_id: UUID | None) -> OpenAIChatResponse:
+    # 1. 按 model 字段匹配 provider（精确 → 模糊 → active）
+    provider = _resolve_provider(req.model)
+    
+    # 2. 转换为内部 ChatMessage
+    chat_messages = _openai_messages_to_chat(req.messages)
+    
+    # 3. 检查 rag_enabled 开关
+    cfg = relay_settings.get_settings()
+    session_id = req.session_id
+    
+    if cfg.get("rag_enabled") and user_id:
+        # 4. 提取最后一条用户消息作为查询
+        last_user = next(
+            (m.content for m in reversed(chat_messages) if m.role == "user"),
+            ""
+        )
+        # 5. 注入 RAG 记忆
+        chat_messages = _inject_rag_context(
+            chat_messages,
+            user_id,
+            UUID(session_id) if session_id else None,
+            last_user
+        )
+    
+    # 6. 调用 LLM（复用 shared/llm）
+    result = llm.chat_complete(
+        chat_messages,
+        provider=provider,
+        max_tokens=req.max_tokens,
+        temperature=req.temperature,
+    )
+    
+    # 7. 回写记忆（如果 rag_enabled）
+    if cfg.get("rag_enabled") and user_id and session_id:
+        last_user = next(
+            (m.content for m in reversed(req.messages) if m.role == "user"),
+            ""
+        )
+        _writeback_memory(user_id, session_id, last_user, result)
+    
+    # 8. 转换为 OpenAI 格式返回
+    return OpenAIChatResponse(
+        id=_gen_id(),
+        created=_now_ts(),
+        model=req.model,
+        choices=[OpenAIChoice(
+            message=OpenAIChoiceMessage(content=result)
+        )],
+        usage=OpenAIUsage(),
+    )
+```
+
+### rag_enabled 开关的 8 处使用
+
+| 位置 | 功能 |
+|------|------|
+| `chat_completions()` | OpenAI 非流式，注入检查 |
+| `chat_completions()` | OpenAI 非流式，回写检查 |
+| `chat_completions_stream()` | OpenAI 流式，注入检查 |
+| `chat_completions_stream()` | OpenAI 流式，回写检查 |
+| `messages()` | Anthropic 非流式，注入检查 |
+| `messages()` | Anthropic 非流式，回写检查 |
+| `messages_stream()` | Anthropic 流式，注入检查 |
+| `messages_stream()` | Anthropic 流式，回写检查 |
+
+### API 接口（对外）
+
+| 路由 | 方法 | 功能 | 认证 |
+|------|------|------|------|
+| `/v1/chat/completions` | POST | OpenAI 兼容对话 | 🎛️ 可开关 |
+| `/v1/messages` | POST | Anthropic 兼容对话 | 🎛️ 可开关 |
+| `/v1/models` | GET | 可用模型列表 | 🎛️ 可开关 |
+
+### API 接口（管理员）
+
+| 路由 | 方法 | 功能 | 认证 |
+|------|------|------|------|
+| `/admin/relay-settings` | GET | 获取中转设置 | 🔐 Admin |
+| `/admin/relay-settings` | PUT | 更新中转设置 | 🔐 Admin |
+| `/admin/relay-settings/api-keys` | POST | 生成 API Key | 🔐 Admin |
+| `/admin/relay-settings/api-keys` | GET | 列出 API Keys | 🔐 Admin |
+| `/admin/relay-settings/api-keys/{id}` | DELETE | 删除 API Key | 🔐 Admin |
+| `/admin/relay-settings/api-keys/{id}/toggle` | PUT | 启用/禁用 Key | 🔐 Admin |
+
+**中转设置数据结构**：
+```sql
+CREATE TABLE relay_settings (
+    key TEXT PRIMARY KEY,
+    value JSONB NOT NULL,
+    updated_at TIMESTAMP NOT NULL DEFAULT NOW()
+);
+
+-- 初始配置
+INSERT INTO relay_settings (key, value) VALUES
+    ('auth_enabled', 'false'),  -- 默认关闭认证
+    ('rag_enabled', 'false'),   -- 默认关闭 RAG
+    ('ip_whitelist', '[]');     -- 默认无 IP 限制
+```
+
+**中转 API Keys 表**：
+```sql
+CREATE TABLE relay_api_keys (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    key_hash TEXT NOT NULL UNIQUE,  -- SHA-256 哈希
+    key_prefix TEXT NOT NULL,       -- sk-relay-... 前 12 字符
+    name TEXT,
+    enabled BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    last_used_at TIMESTAMP
+);
+
+-- 自动更新 last_used_at
+CREATE OR REPLACE FUNCTION update_last_used_at()
+RETURNS TRIGGER AS $$
+BEGIN
+    NEW.last_used_at = NOW();
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+```
+
+### 认证流程（verify_relay_access）
+
+```python
+# relay/auth.py
+def verify_relay_access(request: Request) -> UUID | None:
+    """验证中转接口访问权限。"""
+    settings = relay_settings.get_settings()
+    
+    # 1. IP 白名单检查（如果配置了）
+    whitelist = settings.get("ip_whitelist", [])
+    if whitelist:
+        client_ip = request.client.host if request.client else ""
+        if client_ip not in whitelist:
+            raise HTTPException(status_code=403, detail="IP not in whitelist")
+    
+    # 2. 认证关闭 → 直接放行
+    if not settings.get("auth_enabled", False):
+        return None
+    
+    # 3. 提取 Bearer token
+    auth_header = request.headers.get("Authorization", "")
+    if not auth_header.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing API key")
+    api_key = auth_header[7:]
+    
+    # 4. 验证 API Key（SHA-256 比对）
+    user_id = _verify_api_key(api_key)
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Invalid API key")
+    
+    return user_id
+```
+
+---
+
+## ⚙️ 模型配置域（model_config/）
+
+### 模块职责
+
+- **多 Provider 管理**：LLM / 嵌入 / 重排三类配置
+- **API Key 加密**：Fernet 对称加密存储
+- **激活切换**：每类同时只有一个 active 配置
+- **Redis 缓存**：`get_active_provider()` 60秒缓存
+- **测试连接**：验证配置是否可用
+
+### 文件结构
+
+```
+model_config/
+├── router.py          # /admin/model-configs/*
+├── schemas.py         # ModelConfigCreate/Update/Response
+├── repository.py      # PG CRUD + 激活切换
+├── service.py         # get_active_provider() + get_provider_by_id/model_name
+├── seed.py            # 启动时按 .env 自动种入默认配置
+└── crypto.py          # Fernet 加密/解密
+```
+
+### 数据模型
+
+```sql
+CREATE TABLE model_configs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    provider_type TEXT NOT NULL,  -- 'llm' / 'embedding' / 'reranker'
+    name TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    api_key_encrypted TEXT NOT NULL,
+    model_name TEXT NOT NULL,
+    api_type TEXT DEFAULT 'openai',  -- 'openai' / 'anthropic'
+    is_active BOOLEAN DEFAULT FALSE,
+    enabled BOOLEAN DEFAULT TRUE,
+    remark TEXT,
+    created_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMP NOT NULL DEFAULT NOW(),
+    
+    -- 唯一约束：每类同时只有一个 active
+    UNIQUE (provider_type, is_active) DEFERRABLE INITIALLY DEFERRED,
+    -- 索引
+    INDEX idx_model_configs_type (provider_type),
+    INDEX idx_model_configs_active (provider_type, is_active) WHERE is_active = TRUE
+);
+```
+
+### Fernet 加密机制
+
+```python
+# model_config/crypto.py
+from cryptography.fernet import Fernet
+
+def _get_fernet_key() -> bytes:
+    """优先用 MODEL_CONFIG_FERNET_KEY，否则从 JWT_SECRET_KEY 派生。"""
+    if config.MODEL_CONFIG_FERNET_KEY:
+        return config.MODEL_CONFIG_FERNET_KEY.encode()
+    
+    # 从 JWT_SECRET_KEY 派生（向后兼容）
+    import hashlib
+    return hashlib.sha256(config.JWT_SECRET_KEY.encode()).digest()[:32]
+
+_fernet = Fernet(_get_fernet_key())
+
+def encrypt(plaintext: str) -> str:
+    return _fernet.encrypt(plaintext.encode()).decode()
+
+def decrypt(ciphertext: str) -> str:
+    return _fernet.decrypt(ciphertext.encode()).decode()
+```
+
+### API 接口（管理员）
+
+| 路由 | 方法 | 功能 | 认证 |
+|------|------|------|------|
+| `/admin/model-configs` | GET | 列出所有配置 | 🔐 Admin |
+| `/admin/model-configs/{type}` | GET | 按类型列出 | 🔐 Admin |
+| `/admin/model-configs` | POST | 创建配置 | 🔐 Admin |
+| `/admin/model-configs/{id}` | PUT | 更新配置 | 🔐 Admin |
+| `/admin/model-configs/{id}/activate` | PUT | 设为 active | 🔐 Admin |
+| `/admin/model-configs/{id}/toggle` | PUT | 启用/禁用 | 🔐 Admin |
+| `/admin/model-configs/{id}` | DELETE | 删除配置 | 🔐 Admin |
+| `/admin/model-configs/test-connection` | POST | 测试连接 | 🔐 Admin |
+
+---
+
 ## 🔗 模块间依赖关系
 
 ```
-chat → retrieval → memory
-  ↓        ↓          ↓
-session  cache    embeddings
-  ↓                   ↓
-auth              milvus + postgres
+    chat → retrieval → memory
+      ↓        ↓          ↓
+   session  cache    embeddings
+      ↓                   ↓
+    auth              milvus + postgres
+      ↑
+    relay
+      ↑
+model_config
 ```
+
+**依赖原则**：
+- 所有模块依赖 `shared/` 基础设施
+- `relay` 复用 `retrieval` + `memory` + `chat` 的核心逻辑
+- `model_config` 被 `chat` + `relay` + `shared/llm` + `shared/embeddings` 依赖
+- `retrieval` 不依赖 `chat`（单向依赖）
+- `auth` 不依赖任何业务域（最底层）
 
 **依赖原则**：
 - 所有模块依赖 `shared/` 基础设施
