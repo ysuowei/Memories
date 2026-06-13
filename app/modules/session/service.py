@@ -80,3 +80,31 @@ def get_session_detail(session_id: UUID) -> SessionDetail:
         **session_row,
         turns=[SessionTurnItem(**t) for t in turn_rows],
     )
+
+
+def get_or_create_default_session(user_id: UUID) -> SessionResponse:
+    """获取或创建用户的默认 Relay 会话。
+
+    策略：
+        - 查找标题为 "[Relay Default]" 的会话
+        - 不存在则创建
+        - 用于中转接口的固定会话复用
+
+    Args:
+        user_id: 用户 ID
+
+    Returns:
+        默认会话对象
+    """
+    default_title = "[Relay Default]"
+
+    # 查找现有默认会话
+    rows = repository.list_by_user(user_id=user_id, limit=1000, offset=0)
+    for row in rows:
+        if row.get("title") == default_title:
+            return SessionResponse(**row)
+
+    # 不存在则创建
+    row = repository.create(user_id=user_id, title=default_title)
+    logger.info("Created default relay session for user_id=%s, session_id=%s", user_id, row["id"])
+    return SessionResponse(**row)

@@ -12,19 +12,23 @@ import {
 } from '@/api/relay';
 import apiClient from '@/api/client';
 import { useAuthStore } from '@/stores/authStore';
+import { listSessions } from '@/api/sessions';
+import type { Session } from '@/types/api';
 
 const { Text, Paragraph } = Typography;
 
 interface User { user_id: string; username: string; }
 
 export const RelaySettings: React.FC = () => {
-  const [settings, setSettings] = useState({ auth_enabled: false, rag_enabled: false, ip_whitelist: [] as string[] });
+  const [settings, setSettings] = useState({ auth_enabled: false, rag_enabled: false, ip_whitelist: [] as string[], default_session_id: null as string | null });
   const [keys, setKeys] = useState<RelayApiKey[]>([]);
   const [users, setUsers] = useState<User[]>([]);
   const [loading, setLoading] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newKeyModal, setNewKeyModal] = useState<{ open: boolean; key?: string }>({ open: false });
   const [ipInput, setIpInput] = useState('');
+  const [sessionIdInput, setSessionIdInput] = useState('');
+  const [sessions, setSessions] = useState<Session[]>([]);
   const [form] = Form.useForm();
   const { userId } = useAuthStore();
 
@@ -36,6 +40,7 @@ export const RelaySettings: React.FC = () => {
       const res = await getRelaySettings();
       setSettings(res.settings);
       setKeys(res.api_keys);
+      setSessionIdInput(res.settings.default_session_id || '');
     } catch {
       message.error('加载失败');
     } finally {
@@ -61,9 +66,17 @@ export const RelaySettings: React.FC = () => {
     } catch { /* ignore */ }
   };
 
+  const loadSessions = async () => {
+    try {
+      const list = await listSessions();
+      setSessions(list);
+    } catch { /* ignore */ }
+  };
+
   useEffect(() => {
     load();
     loadUsers();
+    loadSessions();
   }, []);
 
   // 当 userId 加载后设置默认值
@@ -109,6 +122,21 @@ export const RelaySettings: React.FC = () => {
   };
 
   const handleRemoveIp = (ip: string) => saveIpWhitelist(settings.ip_whitelist.filter(x => x !== ip));
+
+  const saveDefaultSessionId = async (sessionId: string | null) => {
+    try {
+      const updated = await updateRelaySettings({ default_session_id: sessionId });
+      setSettings(updated);
+      message.success('已更新');
+    } catch {
+      message.error('更新失败');
+    }
+  };
+
+  const handleSelectSession = (sessionId: string | null) => {
+    setSessionIdInput(sessionId || '');
+    saveDefaultSessionId(sessionId || null);
+  };
 
   const handleCreateKey = async () => {
     try {
@@ -195,6 +223,39 @@ export const RelaySettings: React.FC = () => {
                     <span>启用 RAG 记忆注入（需认证，API Key 绑定用户）</span>
                   </Space>
                 </Space>
+              </Card>
+
+              <Card
+                title="默认会话 ID"
+                size="small"
+                extra={<Text type="secondary">客户端未传 session_id 时使用</Text>}
+              >
+                <Alert
+                  type="info"
+                  showIcon
+                  style={{ marginBottom: 12 }}
+                  message="设置后，所有中转接口请求若未指定 session_id，将自动使用此默认会话。留空则每个用户自动创建固定的默认会话 [Relay Default]。"
+                />
+                <Select
+                  style={{ width: '100%' }}
+                  placeholder="从会话列表中选择（留空使用自动创建的默认会话）"
+                  value={sessionIdInput || undefined}
+                  onChange={(val) => handleSelectSession(val ?? null)}
+                  allowClear
+                  showSearch
+                  optionFilterProp="label"
+                  options={sessions.map(s => ({
+                    value: s.session_id,
+                    label: `${s.title || '未命名会话'}（${s.session_id.slice(0, 8)}…）`,
+                  }))}
+                  notFoundContent="暂无会话"
+                />
+                {settings.default_session_id && (
+                  <div style={{ marginTop: 8 }}>
+                    <Text type="secondary">当前：</Text>
+                    <Text code>{settings.default_session_id}</Text>
+                  </div>
+                )}
               </Card>
 
               <Card

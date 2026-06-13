@@ -38,8 +38,7 @@ from app.modules.relay.schemas import (
 )
 from app.modules.retrieval.schemas import RetrieveQuery
 from app.modules.retrieval.service import retrieve_memories
-from app.modules.session.schemas import SessionCreate
-from app.modules.session.service import create_session
+from app.modules.session.service import get_or_create_default_session
 from app.modules.memory.schemas import MemoryCreate
 from app.modules.memory.service import save_memory
 from app.shared import llm, prompts
@@ -195,11 +194,23 @@ def chat_completions(req: OpenAIChatRequest, user_id: UUID | None) -> OpenAIChat
     session_id_str = req.session_id
     session_id: UUID | None = UUID(session_id_str) if session_id_str else None
 
-    # 如果有 user_id 但没有 session_id，先创建会话
+    # 如果有 user_id 但没有 session_id，使用中转设置中的默认会话 ID
     if user_id and session_id is None:
-        new_session = create_session(SessionCreate(user_id=user_id, title=None))
-        session_id = new_session.session_id
-        session_id_str = str(session_id)
+        default_sid = cfg.get("default_session_id")
+        if default_sid:
+            try:
+                session_id = UUID(default_sid)
+                session_id_str = default_sid
+            except (ValueError, TypeError):
+                # 配置的 session_id 无效，回退到自动创建
+                default_session = get_or_create_default_session(user_id)
+                session_id = default_session.session_id
+                session_id_str = str(session_id)
+        else:
+            # 未配置默认会话，使用固定默认会话
+            default_session = get_or_create_default_session(user_id)
+            session_id = default_session.session_id
+            session_id_str = str(session_id)
 
     if cfg.get("rag_enabled") and user_id:
         last_user = next(
@@ -241,11 +252,23 @@ def chat_completions_stream(req: OpenAIChatRequest, user_id: UUID | None) -> Ite
     session_id_str = req.session_id
     session_id: UUID | None = UUID(session_id_str) if session_id_str else None
 
-    # 如果有 user_id 但没有 session_id，先创建会话
+    # 如果有 user_id 但没有 session_id，使用中转设置中的默认会话 ID
     if user_id and session_id is None:
-        new_session = create_session(SessionCreate(user_id=user_id, title=None))
-        session_id = new_session.session_id
-        session_id_str = str(session_id)
+        default_sid = cfg.get("default_session_id")
+        if default_sid:
+            try:
+                session_id = UUID(default_sid)
+                session_id_str = default_sid
+            except (ValueError, TypeError):
+                # 配置的 session_id 无效，回退到自动创建
+                default_session = get_or_create_default_session(user_id)
+                session_id = default_session.session_id
+                session_id_str = str(session_id)
+        else:
+            # 未配置默认会话，使用固定默认会话
+            default_session = get_or_create_default_session(user_id)
+            session_id = default_session.session_id
+            session_id_str = str(session_id)
 
     if cfg.get("rag_enabled") and user_id:
         last_user = next(
@@ -316,11 +339,23 @@ def messages(req: AnthropicMessageRequest, user_id: UUID | None) -> AnthropicMes
     session_id_str = req.session_id
     session_id: UUID | None = UUID(session_id_str) if session_id_str else None
 
-    # 如果有 user_id 但没有 session_id，先创建会话
+    # 如果有 user_id 但没有 session_id，使用中转设置中的默认会话 ID
     if user_id and session_id is None:
-        new_session = create_session(SessionCreate(user_id=user_id, title=None))
-        session_id = new_session.session_id
-        session_id_str = str(session_id)
+        default_sid = cfg.get("default_session_id")
+        if default_sid:
+            try:
+                session_id = UUID(default_sid)
+                session_id_str = default_sid
+            except (ValueError, TypeError):
+                # 配置的 session_id 无效，回退到自动创建
+                default_session = get_or_create_default_session(user_id)
+                session_id = default_session.session_id
+                session_id_str = str(session_id)
+        else:
+            # 未配置默认会话，使用固定默认会话
+            default_session = get_or_create_default_session(user_id)
+            session_id = default_session.session_id
+            session_id_str = str(session_id)
 
     if cfg.get("rag_enabled") and user_id:
         last_user = next(
@@ -361,11 +396,23 @@ def messages_stream(req: AnthropicMessageRequest, user_id: UUID | None) -> Itera
     session_id_str = req.session_id
     session_id: UUID | None = UUID(session_id_str) if session_id_str else None
 
-    # 如果有 user_id 但没有 session_id，先创建会话
+    # 如果有 user_id 但没有 session_id，使用中转设置中的默认会话 ID
     if user_id and session_id is None:
-        new_session = create_session(SessionCreate(user_id=user_id, title=None))
-        session_id = new_session.session_id
-        session_id_str = str(session_id)
+        default_sid = cfg.get("default_session_id")
+        if default_sid:
+            try:
+                session_id = UUID(default_sid)
+                session_id_str = default_sid
+            except (ValueError, TypeError):
+                # 配置的 session_id 无效，回退到自动创建
+                default_session = get_or_create_default_session(user_id)
+                session_id = default_session.session_id
+                session_id_str = str(session_id)
+        else:
+            # 未配置默认会话，使用固定默认会话
+            default_session = get_or_create_default_session(user_id)
+            session_id = default_session.session_id
+            session_id_str = str(session_id)
 
     if cfg.get("rag_enabled") and user_id:
         last_user = next(

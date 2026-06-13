@@ -37,6 +37,7 @@ def get_settings() -> dict[str, Any]:
         "auth_enabled": data.get("auth_enabled", False),
         "rag_enabled": data.get("rag_enabled", False),
         "ip_whitelist": data.get("ip_whitelist", []),
+        "default_session_id": data.get("default_session_id"),
     }
     try:
         database.get_redis().set(_CACHE_KEY, json.dumps(result), ex=_CACHE_TTL)
@@ -49,7 +50,7 @@ def update_settings(updates: dict[str, Any]) -> dict[str, Any]:
     engine = shared_db.get_engine()
     with engine.begin() as conn:
         for key, value in updates.items():
-            if key not in ("auth_enabled", "rag_enabled", "ip_whitelist"):
+            if key not in ("auth_enabled", "rag_enabled", "ip_whitelist", "default_session_id"):
                 continue
             conn.execute(
                 text(
