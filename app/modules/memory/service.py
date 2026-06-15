@@ -19,6 +19,7 @@ from uuid import UUID
 
 from app.modules.memory import cache, repository
 from app.modules.memory.extraction import extract as extract_entities_and_topics
+from app.modules.memory.extraction import extract_typed as extract_typed_entities
 from app.modules.memory.schemas import (
     BatchOperationResponse,
     CleanupConfigResponse,
@@ -113,9 +114,10 @@ def decayed_importance(score: float, created_at: datetime, *, now: datetime | No
 def save_memory(req: MemoryCreate) -> MemoryResponse:
     turn_id = repository.next_turn_id(req.session_id)
 
-    entities, topics, summary = extract_entities_and_topics(
+    typed_entities, topics, summary = extract_typed_entities(
         req.user_query, req.ai_response
     )
+    entities = [e["name"] for e in typed_entities]
 
     importance = score_importance(req.user_query, req.ai_response, entities)
     vector = embeddings.embed(f"{req.user_query}\n{req.ai_response}")
@@ -153,6 +155,9 @@ def save_memory(req: MemoryCreate) -> MemoryResponse:
         created_at=row["created_at"],
         is_archived=row.get("is_archived", False),
     )
+
+    # 知识图谱深化：实体归一同步（非阻塞，失败不影响主链路）
+    _sync_canonical_entities(req.user_id, typed_entities)
 
     return MemoryResponse(
         memory_id=row["id"],
@@ -709,41 +714,101 @@ def update_cleanup_config(user_id: UUID, req: CleanupConfigUpdate) -> CleanupCon
 
 # ── 知识图谱 ──────────────────────────────────────────────
 
+def _sync_canonical_entities(
+    user_id: UUID, typed_entities: list[dict[str, str]]
+) -> None:
+    """将本轮抽取的带类型实体归一到 canonical 层（非阻塞）。
+
+    失败仅告警，绝不影响 save_memory 主链路。
+    """
+    if not typed_entities:
+        return
+    try:
+        from app.modules.memory import entity_norm
+        for ent in typed_entities:
+            entity_norm.upsert_canonical(
+                user_id, ent["name"], entity_type=ent.get("type", "unknown")
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("canonical entity sync failed (non-blocking): %s", exc)
+
+
 def build_knowledge_graph(
-    user_id: UUID, *, limit: int = 200, min_importance: float = 0.3
+    user_id: UUID, *, limit: int = 200, min_importance: float = 0.3,
+    normalize: bool = True,
 ) -> KnowledgeGraphResponse:
-    """构建知识图谱数据（节点 + 边）。"""
+    """构建知识图谱数据（节点 + 边）。
+
+    normalize=True（默认）：entity 按 canonical 实体聚合（消歧归一后），
+      不同写法的同一实体合并为一个节点，节点 id=canonical_id，
+      携带 entity_type 与 aliases。topic 仍按字符串聚合。
+    normalize=False：退回旧行为（按 surface 字符串聚合）。
+    """
     from collections import Counter
 
     rows = repository.get_entities_topics_for_graph(
         user_id, limit=limit, min_importance=min_importance
     )
 
+    surface_to_cid: dict[str, str] = {}
+    canon_meta: dict[str, dict] = {}
+    if normalize:
+        from app.modules.memory import entity_service
+        surface_to_cid, canon_meta = entity_service.get_graph_lookup(user_id)
+
+    def entity_node_id(surface: str) -> str:
+        """归一模式下解析 entity surface 到 canonical_id；未归一则用原串。"""
+        return surface_to_cid.get(surface, surface) if normalize else surface
+
     node_counts: Counter[str] = Counter()
     edge_counts: Counter[tuple[str, str]] = Counter()
-    node_types: dict[str, str] = {}
+    node_types: dict[str, str] = {}        # graph 着色用："entity" | "topic"
+    node_labels: dict[str, str] = {}
+    node_entity_types: dict[str, str] = {}
+    node_aliases: dict[str, list[str]] = {}
 
     for row in rows:
         entities = list(row.get("entities") or [])
         topics = list(row.get("topics") or [])
 
+        ids_in_row: list[str] = []
         for e in entities:
-            node_counts[e] += 1
-            node_types[e] = "entity"
+            nid = entity_node_id(e)
+            node_counts[nid] += 1
+            node_types[nid] = "entity"
+            if nid in canon_meta:
+                meta = canon_meta[nid]
+                node_labels[nid] = meta["name"]
+                node_entity_types[nid] = meta["entity_type"]
+                node_aliases[nid] = meta["aliases"]
+            else:
+                node_labels.setdefault(nid, e)
+                node_entity_types.setdefault(nid, "unknown")
+            ids_in_row.append(nid)
         for t in topics:
             node_counts[t] += 1
             node_types[t] = "topic"
+            node_labels.setdefault(t, t)
+            node_entity_types.setdefault(t, "topic")
+            ids_in_row.append(t)
 
-        # 同一记忆内的 entities/topics 形成共现边
-        all_tags = entities + topics
-        for i in range(len(all_tags)):
-            for j in range(i + 1, len(all_tags)):
-                pair = tuple(sorted([all_tags[i], all_tags[j]]))
+        # 同一记忆内两两共现边（去重同节点）
+        unique_ids = list(dict.fromkeys(ids_in_row))
+        for i in range(len(unique_ids)):
+            for j in range(i + 1, len(unique_ids)):
+                pair = tuple(sorted([unique_ids[i], unique_ids[j]]))
                 edge_counts[pair] += 1
 
     nodes = [
-        GraphNode(id=name, type=node_types[name], label=name, weight=count)
-        for name, count in node_counts.most_common(100)
+        GraphNode(
+            id=nid,
+            type=node_types[nid],
+            label=node_labels.get(nid, nid),
+            weight=count,
+            entity_type=node_entity_types.get(nid, "unknown"),
+            aliases=node_aliases.get(nid, []),
+        )
+        for nid, count in node_counts.most_common(100)
     ]
     node_ids = {n.id for n in nodes}
 

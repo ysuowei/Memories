@@ -1,154 +1,38 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { Card, Slider, InputNumber, Space, Spin, Empty, Row, Col, Typography, Input, Tag, Drawer, List, Badge, Tooltip, Button, message, Modal, Menu } from 'antd';
-import { SearchOutlined, ZoomInOutlined, ZoomOutOutlined, ReloadOutlined, SyncOutlined, ThunderboltOutlined } from '@ant-design/icons';
-import { getKnowledgeGraph, listMemories, backfillEntities } from '@/api/memories';
-import { GraphNode, GraphEdge, KnowledgeGraphResponse, MemoryFilters, Memory } from '@/types/api';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import { Card, Slider, InputNumber, Space, Spin, Empty, Row, Col, Typography, Input, Tag, Drawer, List, Badge, Tooltip, Button, message, Modal, Switch } from 'antd';
+import { SearchOutlined, ReloadOutlined, SyncOutlined, ThunderboltOutlined, MergeCellsOutlined } from '@ant-design/icons';
+import { Graph } from '@antv/g6';
+import { getKnowledgeGraph, listMemoriesByEntity, backfillEntities, normalizeEntities } from '@/api/memories';
+import { GraphNode, KnowledgeGraphResponse, Memory } from '@/types/api';
 import { ExportButton } from './components/ExportButton';
 import dayjs from 'dayjs';
 
 const { Text, Title } = Typography;
 
-// --- 力导向布局物理引擎 ---
-interface SimNode extends GraphNode {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  radius: number;
+// 实体类型 → 颜色 / 中文标签（topic 单列一色）
+const TYPE_COLOR: Record<string, string> = {
+  person: '#f5222d',
+  place: '#fa8c16',
+  org: '#722ed1',
+  product: '#13c2c2',
+  term: '#1677ff',
+  unknown: '#8c8c8c',
+  topic: '#52c41a',
+};
+const TYPE_LABEL: Record<string, string> = {
+  person: '人物',
+  place: '地点',
+  org: '组织',
+  product: '产品',
+  term: '术语',
+  unknown: '未分类',
+  topic: '主题',
+};
+
+function nodeColor(node: GraphNode): string {
+  const key = node.type === 'topic' ? 'topic' : (node.entity_type || 'unknown');
+  return TYPE_COLOR[key] || TYPE_COLOR.unknown;
 }
-
-interface SimEdge {
-  source: SimNode;
-  target: SimNode;
-  weight: number;
-}
-
-const COOLING = 0.95;
-const REPULSION = 8000;
-const ATTRACTION = 0.01;
-const DAMPING = 0.9;
-const CENTER_STRENGTH = 0.005;
-
-function useForceSimulation(
-  nodes: GraphNode[],
-  edges: GraphEdge[],
-  width: number,
-  height: number
-) {
-  const [simNodes, setSimNodes] = useState<SimNode[]>([]);
-  const [simEdges, setSimEdges] = useState<SimEdge[]>([]);
-  const [alpha, setAlpha] = useState(1);
-  const animationRef = useRef<number>();
-
-  useEffect(() => {
-    if (nodes.length === 0) return;
-
-    const maxWeight = Math.max(...nodes.map(n => n.weight), 1);
-
-    // 初始化节点位置（随机分布）
-    const initialNodes: SimNode[] = nodes.map((n) => ({
-      ...n,
-      x: width / 2 + (Math.random() - 0.5) * width * 0.6,
-      y: height / 2 + (Math.random() - 0.5) * height * 0.6,
-      vx: 0,
-      vy: 0,
-      radius: 8 + (n.weight / maxWeight) * 20,
-    }));
-
-    // 构建边索引
-    const nodeMap = new Map(initialNodes.map(n => [n.id, n]));
-    const initialEdges: SimEdge[] = [];
-
-    for (const e of edges) {
-      const s = nodeMap.get(e.source);
-      const t = nodeMap.get(e.target);
-      if (s && t) {
-        initialEdges.push({ source: s, target: t, weight: e.weight });
-      }
-    }
-
-    setSimNodes(initialNodes);
-    setSimEdges(initialEdges);
-    setAlpha(1);
-  }, [nodes, edges, width, height]);
-
-  const tick = useCallback(() => {
-    if (alpha < 0.01) return;
-
-    setSimNodes(prevNodes => {
-      const newNodes = [...prevNodes];
-      const nodeCount = newNodes.length;
-      const cx = width / 2;
-      const cy = height / 2;
-
-      // 1. 节点间斥力
-      for (let i = 0; i < nodeCount; i++) {
-        const n1 = newNodes[i];
-        for (let j = i + 1; j < nodeCount; j++) {
-          const n2 = newNodes[j];
-          const dx = n1.x - n2.x;
-          const dy = n1.y - n2.y;
-          const distSq = dx * dx + dy * dy || 1;
-          const dist = Math.sqrt(distSq);
-          const force = REPULSION / distSq;
-
-          n1.vx += (dx / dist) * force * alpha;
-          n1.vy += (dy / dist) * force * alpha;
-          n2.vx -= (dx / dist) * force * alpha;
-          n2.vy -= (dy / dist) * force * alpha;
-        }
-      }
-
-      // 2. 边的引力
-      for (const e of simEdges) {
-        const s = newNodes.find(n => n.id === e.source.id)!;
-        const t = newNodes.find(n => n.id === e.target.id)!;
-        const dx = s.x - t.x;
-        const dy = s.y - t.y;
-        const dist = Math.sqrt(dx * dx + dy * dy) || 1;
-        const force = ATTRACTION * dist * e.weight;
-
-        s.vx -= (dx / dist) * force * alpha;
-        s.vy -= (dy / dist) * force * alpha;
-        t.vx += (dx / dist) * force * alpha;
-        t.vy += (dy / dist) * force * alpha;
-      }
-
-      // 3. 中心引力（防止分散太远）
-      for (const n of newNodes) {
-        n.vx += (cx - n.x) * CENTER_STRENGTH * alpha;
-        n.vy += (cy - n.y) * CENTER_STRENGTH * alpha;
-      }
-
-      // 4. 更新位置 & 阻尼
-      for (const n of newNodes) {
-        n.vx *= DAMPING;
-        n.vy *= DAMPING;
-        n.x += n.vx * alpha;
-        n.y += n.vy * alpha;
-
-        // 边界约束
-        const padding = 50;
-        n.x = Math.max(padding, Math.min(width - padding, n.x));
-        n.y = Math.max(padding, Math.min(height - padding, n.y));
-      }
-
-      return newNodes;
-    });
-
-    setAlpha(a => a * COOLING);
-    animationRef.current = requestAnimationFrame(tick);
-  }, [simEdges, width, height, alpha]);
-
-  useEffect(() => {
-    animationRef.current = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(animationRef.current!);
-  }, [tick]);
-
-  return { simNodes, simEdges, setSimNodes };
-}
-
-// --- 主组件 ---
 
 interface Props {
   onNodeClick?: (nodeId: string, nodeType: 'entity' | 'topic') => void;
@@ -160,45 +44,212 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick, onMemoryClick }) 
   const [loading, setLoading] = useState(false);
   const [limit, setLimit] = useState(200);
   const [minImportance, setMinImportance] = useState(0.3);
+  const [minEdgeWeight, setMinEdgeWeight] = useState(1); // 关联强度阈值：过滤弱边
+  const [hideIsolated, setHideIsolated] = useState(true); // 过滤后隐藏孤立节点
   const [searchText, setSearchText] = useState('');
-  const [selectedNode, setSelectedNode] = useState<SimNode | null>(null);
+  const [selectedNode, setSelectedNode] = useState<GraphNode | null>(null);
   const [relatedMemories, setRelatedMemories] = useState<Memory[]>([]);
   const [drawerVisible, setDrawerVisible] = useState(false);
-  const [scale, setScale] = useState(1);
-  const [offset, setOffset] = useState({ x: 0, y: 0 });
-  const svgRef = useRef<SVGSVGElement>(null);
-  const [dimensions, setDimensions] = useState({ width: 800, height: 500 });
+  const [backfilling, setBackfilling] = useState(false);
+  const [normalizing, setNormalizing] = useState(false);
 
-  // 测量容器尺寸
-  useEffect(() => {
-    const updateSize = () => {
-      if (svgRef.current) {
-        const rect = svgRef.current.getBoundingClientRect();
-        setDimensions({ width: rect.width || 800, height: rect.height || 500 });
-      }
-    };
-    updateSize();
-    window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
-  }, []);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const graphRef = useRef<Graph | null>(null);
 
-  const loadGraph = async () => {
+  const loadGraph = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await getKnowledgeGraph(limit, minImportance);
+      const res = await getKnowledgeGraph(limit, minImportance, true);
       setData(res);
     } catch {
       setData(null);
     } finally {
       setLoading(false);
     }
-  };
+  }, [limit, minImportance]);
 
-  const [backfilling, setBackfilling] = useState(false);
+  useEffect(() => { loadGraph(); }, [loadGraph]);
+
+  // 边权重最大值，用于设置关联强度滑块上限
+  const maxEdgeWeight = useMemo(
+    () => (data?.edges?.length ? Math.max(...data.edges.map((e) => e.weight)) : 1),
+    [data],
+  );
+
+  // 可见数据派生：按关联强度过滤弱边 → 可选隐藏因此孤立的节点。
+  // 最低重要性走后端过滤；此处只在前端做边/孤立点裁剪，避免重新请求。
+  const visibleData = useMemo<KnowledgeGraphResponse | null>(() => {
+    if (!data) return null;
+    const edges = data.edges.filter((e) => e.weight >= minEdgeWeight);
+    if (!hideIsolated) return { ...data, edges };
+    const connected = new Set<string>();
+    edges.forEach((e) => { connected.add(e.source); connected.add(e.target); });
+    const nodes = data.nodes.filter((n) => connected.has(n.id));
+    return { ...data, nodes, edges };
+  }, [data, minEdgeWeight, hideIsolated]);
+
+  // 数据变化后若阈值超出新数据的最大边权重，回钳到上限，避免误判“无可见节点”
+  useEffect(() => {
+    if (minEdgeWeight > maxEdgeWeight) setMinEdgeWeight(maxEdgeWeight);
+  }, [maxEdgeWeight, minEdgeWeight]);
+
+  // 加载节点相关记忆：归一实体走精确 by-entity，topic 按标签客户端过滤
+  const loadRelatedMemories = useCallback(async (node: GraphNode) => {
+    setSelectedNode(node);
+    setDrawerVisible(true);
+    setRelatedMemories([]);
+    try {
+      if (node.type === 'entity') {
+        // 归一模式下 entity 节点 id 即 canonical_id（UUID），精确查询
+        const result = await listMemoriesByEntity(node.id, 50, 0);
+        setRelatedMemories(result.items);
+      } else {
+        // topic 节点 id 是字符串标签
+        const { listMemories } = await import('@/api/memories');
+        const result = await listMemories({ limit: 50 });
+        setRelatedMemories(result.items.filter((m) => m.topics.includes(node.label)));
+      }
+    } catch {
+      // 忽略
+    }
+  }, []);
+
+  // 把后端数据映射为 G6 v5 数据结构
+  const toG6Data = useCallback((gd: KnowledgeGraphResponse) => {
+    const maxWeight = Math.max(...gd.nodes.map((n) => n.weight), 1);
+    return {
+      nodes: gd.nodes.map((n) => ({
+        id: n.id,
+        data: { raw: n },
+        style: {
+          size: 16 + (n.weight / maxWeight) * 36,
+          fill: nodeColor(n),
+          stroke: '#fff',
+          lineWidth: 1.5,
+          labelText: n.label,
+          labelFill: '#262626',
+          labelFontSize: 11,
+          labelPlacement: 'bottom' as const,
+          labelOffsetY: 2,
+          labelMaxWidth: 96,                           // 超长标签截断省略，避免横向压盖；全称见抽屉
+          labelWordWrap: true,
+          labelMaxLines: 1,
+          labelBackground: true,                       // 加底色，避免标签互相糊在一起
+          labelBackgroundFill: 'rgba(255,255,255,0.85)',
+          labelBackgroundRadius: 3,
+          labelPadding: [1, 4] as [number, number],
+        },
+      })),
+      edges: gd.edges.map((e, idx) => ({
+        id: `e-${idx}`,
+        source: e.source,
+        target: e.target,
+        style: {
+          lineWidth: Math.max(1, Math.min(e.weight, 6)),
+          stroke: '#d9d9d9',
+        },
+      })),
+    };
+  }, []);
+
+  // 初始化 G6 图实例（一次）
+  useEffect(() => {
+    if (!containerRef.current || graphRef.current) return;
+
+    const graph = new Graph({
+      container: containerRef.current,
+      autoResize: true,
+      autoFit: 'view', // 布局完成后自动缩放适配，避免内容挤在中心
+      layout: {
+        // 密集/近全连接图用 ForceAtlas2 + linlog 模式：簇间距离被指数放大，
+        // 比普通 force 更能避免所有节点向心抱团；dissuadeHubs 把高连接度节点往外推。
+        type: 'force-atlas2',
+        preventOverlap: true,
+        // 碰撞半径把标签宽度算进去（标签在节点下方且常比圆宽，只按圆半径防重叠会压盖）
+        kr: 30,              // 斥力系数，越大布局越松散（默认 5，密集图需大幅调高）
+        kg: 0.6,             // 重力系数，越小越不向中心聚拢
+        mode: 'linlog',      // 对数吸引力，强力拉开簇间距离
+        dissuadeHubs: true,  // 抑制高入度 hub 节点居中
+        ks: 0.1,             // 收敛速度，调小减少抖动
+        tao: 0.2,            // 收敛容忍度，越大越快停止震荡
+        nodeSize: (d: any) => {
+          const label: string = d?.data?.raw?.label ?? '';
+          const labelWidth = Math.min(label.length * 12 + 28, 124);
+          return Math.max(56, labelWidth);
+        },
+      },
+      node: {
+        type: 'circle',
+        state: {
+          active: { lineWidth: 3, stroke: '#faad14' },
+          inactive: { fillOpacity: 0.25, labelOpacity: 0.25 },
+        },
+      },
+      edge: { type: 'line' },
+      behaviors: ['zoom-canvas', 'drag-canvas', 'drag-element'],
+    });
+
+    // 点击节点 → 打开相关记忆抽屉（从节点自身数据读 raw，避免闭包捕获到初始 null）
+    graph.on('node:click', (evt: any) => {
+      const id = evt.target?.id;
+      if (!id) return;
+      const nodeData: any = graph.getNodeData(id);
+      const nd: GraphNode | undefined = nodeData?.data?.raw;
+      if (nd) {
+        onNodeClick?.(nd.label, nd.type);
+        loadRelatedMemories(nd);
+      }
+    });
+
+    // hover 邻居高亮
+    graph.on('node:pointerenter', (evt: any) => {
+      const id = evt.target?.id;
+      if (id) graph.setElementState(id, ['active']);
+    });
+    graph.on('node:pointerleave', (evt: any) => {
+      const id = evt.target?.id;
+      if (id) graph.setElementState(id, []);
+    });
+
+    graphRef.current = graph;
+    return () => {
+      graph.destroy();
+      graphRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 数据变化 → 重新渲染
+  useEffect(() => {
+    const graph = graphRef.current;
+    if (!graph || !visibleData) return;
+    graph.setData(toG6Data(visibleData));
+    graph.render();
+  }, [visibleData, toG6Data]);
+
+  // 搜索高亮：匹配节点放大描边，非匹配淡化
+  useEffect(() => {
+    const graph = graphRef.current;
+    if (!graph || !visibleData) return;
+    const kw = searchText.trim().toLowerCase();
+    visibleData.nodes.forEach((n) => {
+      const match = !kw || n.label.toLowerCase().includes(kw);
+      graph.updateNodeData([{ id: n.id, style: { labelFontWeight: match ? 700 : 400 } }]);
+      try {
+        graph.setElementState(n.id, kw && !match ? ['inactive'] : []);
+      } catch {
+        // 节点可能尚未渲染
+      }
+    });
+    graph.draw();
+  }, [searchText, visibleData]);
+
+  const handleResetView = () => graphRef.current?.fitView();
+
   const handleBackfill = () => {
     Modal.confirm({
       title: '重新提取实体/主题',
-      content: '将扫描所有 entities 与 topics 都为空的记忆（含已归档），调用 LLM 重新提取并写回。每条记忆约耗时 1-2 秒，请耐心等待。',
+      content: '扫描所有 entities 与 topics 都为空的记忆（含已归档），调用 LLM 重新提取并写回。每条约 1-2 秒。',
       okText: '开始提取',
       cancelText: '取消',
       onOk: async () => {
@@ -216,293 +267,39 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick, onMemoryClick }) 
     });
   };
 
-  useEffect(() => { loadGraph(); }, [limit, minImportance]);
-
-  // 力导向布局
-  const { simNodes, simEdges, setSimNodes } = useForceSimulation(
-    data?.nodes || [],
-    data?.edges || [],
-    dimensions.width / scale,
-    dimensions.height / scale
-  );
-
-  // 搜索过滤
-  const filteredNodes = simNodes.filter(n =>
-    !searchText || n.label.toLowerCase().includes(searchText.toLowerCase())
-  );
-  const highlightedIds = new Set(filteredNodes.map(n => n.id));
-
-  // 节点颜色
-  const getNodeColor = (node: GraphNode, isHighlighted: boolean) => {
-    if (searchText && !isHighlighted) return '#d9d9d9';
-    return node.type === 'entity' ? '#1677ff' : '#52c41a';
-  };
-
-  // 加载节点相关记忆
-  const loadRelatedMemories = async (node: SimNode) => {
-    setSelectedNode(node);
-    setDrawerVisible(true);
-    setRelatedMemories([]);
-
-    try {
-      // 搜索包含该实体/主题的记忆（包括已归档）
-      const filters: MemoryFilters = { limit: 50 };
-      const result = await listMemories(filters);
-
-      // 过滤出真正相关的
-      const related = result.items.filter((m: Memory) =>
-        m.entities.includes(node.label) || m.topics.includes(node.label)
-      );
-      setRelatedMemories(related);
-    } catch {
-      // 忽略错误
-    }
-  };
-
-  // 拖拽逻辑
-  const [dragging, setDragging] = useState<string | null>(null);
-  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0 });
-
-  // 右键菜单
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; node: SimNode } | null>(null);
-
-  const handleContextMenu = (e: React.MouseEvent, node: SimNode) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const rect = svgRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    setContextMenu({
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top,
-      node,
+  const handleNormalize = () => {
+    Modal.confirm({
+      title: '实体归一同步',
+      content: '扫描现有记忆的实体，归并不同写法为规范实体，并生成合并建议。首次启用图谱归一时需执行一次。',
+      okText: '开始归一',
+      cancelText: '取消',
+      onOk: async () => {
+        setNormalizing(true);
+        try {
+          const res = await normalizeEntities(500);
+          message.success(`扫描 ${res.scanned} 次提及，规范实体 ${res.canonical_count} 个，新增合并建议 ${res.suggestions} 条`);
+          await loadGraph();
+        } catch (err: any) {
+          message.error(`归一失败：${err?.message ?? '未知错误'}`);
+        } finally {
+          setNormalizing(false);
+        }
+      },
     });
   };
 
-  const closeContextMenu = () => setContextMenu(null);
-
-  useEffect(() => {
-    if (!contextMenu) return;
-    const close = () => closeContextMenu();
-    window.addEventListener('click', close);
-    window.addEventListener('scroll', close, true);
-    return () => {
-      window.removeEventListener('click', close);
-      window.removeEventListener('scroll', close, true);
-    };
-  }, [contextMenu]);
-
-  const handleMouseDown = (e: React.MouseEvent, node: SimNode) => {
-    e.stopPropagation();
-    setDragging(node.id);
-    const rect = svgRef.current?.getBoundingClientRect();
-    if (rect) {
-      setDragOffset({
-        x: e.clientX - rect.left - node.x * scale - offset.x,
-        y: e.clientY - rect.top - node.y * scale - offset.y,
-      });
-    }
-  };
-
-  const handleMouseMove = (e: React.MouseEvent) => {
-    if (!dragging) return;
-    const rect = svgRef.current?.getBoundingClientRect();
-    if (!rect) return;
-
-    setSimNodes((prev: SimNode[]) => prev.map((n: SimNode) => {
-      if (n.id === dragging) {
-        return {
-          ...n,
-          x: (e.clientX - rect.left - offset.x - dragOffset.x) / scale,
-          y: (e.clientY - rect.top - offset.y - dragOffset.y) / scale,
-          vx: 0,
-          vy: 0,
-        };
-      }
-      return n;
-    }));
-  };
-
-  const handleMouseUp = () => setDragging(null);
-
-  const renderGraph = () => {
-    if (!data || data.nodes.length === 0) {
-      return <Empty description="暂无图谱数据，请先积累对话记忆" />;
-    }
-
-    return (
-      <div
-        style={{
-          position: 'relative',
-          width: '100%',
-          height: 500,
-          overflow: 'hidden',
-          background: '#fafafa',
-          borderRadius: 8,
-        }}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
-      >
-        <svg
-          ref={svgRef}
-          width="100%"
-          height="100%"
-          style={{ cursor: dragging ? 'grabbing' : 'grab' }}
-        >
-          <g transform={`translate(${offset.x}, ${offset.y}) scale(${scale})`}>
-            {/* 边 */}
-            {simEdges.map((edge, idx) => {
-              const s = simNodes.find(n => n.id === edge.source.id);
-              const t = simNodes.find(n => n.id === edge.target.id);
-              if (!s || !t) return null;
-
-              const isDimmed = searchText && (!highlightedIds.has(s.id) && !highlightedIds.has(t.id));
-
-              return (
-                <line
-                  key={`edge-${idx}`}
-                  x1={s.x}
-                  y1={s.y}
-                  x2={t.x}
-                  y2={t.y}
-                  stroke={isDimmed ? '#f0f0f0' : '#d9d9d9'}
-                  strokeWidth={Math.max(1, edge.weight * 2)}
-                  strokeOpacity={isDimmed ? 0.3 : 0.6}
-                />
-              );
-            })}
-
-            {/* 节点 */}
-            {simNodes.map((node) => {
-              const isHighlighted = highlightedIds.has(node.id);
-              const isSelected = selectedNode?.id === node.id;
-              const color = getNodeColor(node, isHighlighted);
-
-              return (
-                <g
-                  key={node.id}
-                  style={{ cursor: 'pointer' }}
-                  onMouseDown={(e) => handleMouseDown(e, node)}
-                  onContextMenu={(e) => handleContextMenu(e, node)}
-                >
-                  {/* 选中光晕 */}
-                  {isSelected && (
-                    <circle
-                      cx={node.x}
-                      cy={node.y}
-                      r={node.radius + 8}
-                      fill="none"
-                      stroke={color}
-                      strokeWidth={2}
-                      strokeOpacity={0.5}
-                    />
-                  )}
-
-                  <circle
-                    cx={node.x}
-                    cy={node.y}
-                    r={node.radius}
-                    fill={color}
-                    fillOpacity={searchText ? (isHighlighted ? 0.9 : 0.3) : 0.8}
-                    stroke={color}
-                    strokeWidth={isSelected ? 3 : 1.5}
-                  />
-
-                  {/* 标签（只在缩放足够大时显示） */}
-                  {scale > 0.6 && (
-                    <text
-                      x={node.x}
-                      y={node.y + node.radius + 14}
-                      textAnchor="middle"
-                      fontSize={11}
-                      fill={searchText && !isHighlighted ? '#bfbfbf' : '#595959'}
-                      fontWeight={isHighlighted ? 600 : 400}
-                    >
-                      {node.label.length > 8 ? node.label.slice(0, 8) + '…' : node.label}
-                    </text>
-                  )}
-                </g>
-              );
-            })}
-          </g>
-        </svg>
-
-        {/* 缩放控制 */}
-        <div style={{ position: 'absolute', bottom: 16, right: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <Tooltip title="放大">
-            <ZoomInOutlined
-              style={{ fontSize: 20, cursor: 'pointer', color: '#8c8c8c', background: '#fff', padding: 4, borderRadius: 4 }}
-              onClick={() => setScale(s => Math.min(2, s + 0.2))}
-            />
-          </Tooltip>
-          <Tooltip title="缩小">
-            <ZoomOutOutlined
-              style={{ fontSize: 20, cursor: 'pointer', color: '#8c8c8c', background: '#fff', padding: 4, borderRadius: 4 }}
-              onClick={() => setScale(s => Math.max(0.5, s - 0.2))}
-            />
-          </Tooltip>
-          <Tooltip title="重置视图">
-            <ReloadOutlined
-              style={{ fontSize: 20, cursor: 'pointer', color: '#8c8c8c', background: '#fff', padding: 4, borderRadius: 4 }}
-              onClick={() => { setScale(1); setOffset({ x: 0, y: 0 }); }}
-            />
-          </Tooltip>
-        </div>
-
-        {/* 右键菜单 */}
-        {contextMenu && (
-          <div
-            style={{
-              position: 'absolute',
-              left: contextMenu.x,
-              top: contextMenu.y,
-              zIndex: 10,
-              boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
-              borderRadius: 4,
-              background: '#fff',
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <Menu
-              style={{ minWidth: 160, border: 'none' }}
-              items={[
-                {
-                  key: 'view',
-                  label: `查看相关记忆`,
-                  onClick: () => {
-                    onNodeClick?.(contextMenu.node.label, contextMenu.node.type);
-                    loadRelatedMemories(contextMenu.node);
-                    closeContextMenu();
-                  },
-                },
-                {
-                  key: 'search',
-                  label: `以"${contextMenu.node.label}"为关键字搜索`,
-                  onClick: () => {
-                    setSearchText(contextMenu.node.label);
-                    closeContextMenu();
-                  },
-                },
-              ]}
-            />
-          </div>
-        )}
-      </div>
-    );
-  };
+  // 图例：出现在当前数据中的类型
+  const presentTypes = Array.from(
+    new Set((visibleData?.nodes || []).map((n) => (n.type === 'topic' ? 'topic' : n.entity_type || 'unknown'))),
+  );
 
   return (
     <Card>
-      <Row gutter={16} style={{ marginBottom: 16 }} align="middle">
+      <Row gutter={[16, 12]} style={{ marginBottom: 16 }} align="middle">
         <Col>
           <Space>
             <Text>最低重要性:</Text>
-            <Slider
-              min={0} max={1} step={0.1}
-              value={minImportance}
-              onChange={setMinImportance}
-              style={{ width: 120 }}
-            />
+            <Slider min={0} max={1} step={0.1} value={minImportance} onChange={setMinImportance} style={{ width: 120 }} />
           </Space>
         </Col>
         <Col>
@@ -511,43 +308,59 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick, onMemoryClick }) 
             <InputNumber min={50} max={500} step={50} value={limit} onChange={(v) => v && setLimit(v)} />
           </Space>
         </Col>
+        <Col>
+          <Space>
+            <Tooltip title="只显示边权重不低于该值的关联，过滤弱连接让图谱更清爽">
+              <Text>关联强度:</Text>
+            </Tooltip>
+            <Slider
+              min={1}
+              max={Math.max(maxEdgeWeight, 1)}
+              step={1}
+              value={minEdgeWeight}
+              onChange={setMinEdgeWeight}
+              style={{ width: 120 }}
+              marks={{ 1: '1', [Math.max(maxEdgeWeight, 1)]: `${Math.max(maxEdgeWeight, 1)}` }}
+              disabled={maxEdgeWeight <= 1}
+            />
+            <Tooltip title="过滤后隐藏没有任何连接的孤立节点">
+              <Switch
+                size="small"
+                checked={hideIsolated}
+                onChange={setHideIsolated}
+                checkedChildren="隐藏孤点"
+                unCheckedChildren="显示孤点"
+              />
+            </Tooltip>
+          </Space>
+        </Col>
         <Col flex="auto">
           <Input
             placeholder="搜索节点..."
             prefix={<SearchOutlined />}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
-            style={{ maxWidth: 300 }}
+            style={{ maxWidth: 280 }}
             allowClear
           />
         </Col>
-        <Col>
-          <Space>
-            <span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: '#1677ff' }} />
-            <Text>实体</Text>
-            <span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: '#52c41a' }} />
-            <Text>主题</Text>
-          </Space>
-        </Col>
         <Col style={{ textAlign: 'right' }}>
-          <Space>
-            <Tooltip title="对所有 entities/topics 都为空的记忆（含已归档）重新调用 LLM 抽取">
-              <Button
-                icon={<ThunderboltOutlined spin={backfilling} />}
-                onClick={handleBackfill}
-                loading={backfilling}
-              >
+          <Space wrap>
+            <Tooltip title="归并不同写法的同一实体并生成合并建议">
+              <Button icon={<MergeCellsOutlined />} onClick={handleNormalize} loading={normalizing}>
+                实体归一
+              </Button>
+            </Tooltip>
+            <Tooltip title="对 entities/topics 都为空的记忆重新调用 LLM 抽取">
+              <Button icon={<ThunderboltOutlined spin={backfilling} />} onClick={handleBackfill} loading={backfilling}>
                 重新提取
               </Button>
             </Tooltip>
-            <Tooltip title="重新加载图谱数据">
-              <Button
-                icon={<SyncOutlined spin={loading} />}
-                onClick={loadGraph}
-                loading={loading}
-              >
-                刷新图谱
-              </Button>
+            <Tooltip title="重置视图">
+              <Button icon={<ReloadOutlined />} onClick={handleResetView} />
+            </Tooltip>
+            <Tooltip title="刷新图谱">
+              <Button icon={<SyncOutlined spin={loading} />} onClick={loadGraph} loading={loading} />
             </Tooltip>
             <ExportButton
               source={{ filters: { min_importance: minImportance, is_archived: false } }}
@@ -559,16 +372,51 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick, onMemoryClick }) 
         </Col>
       </Row>
 
+      {/* 类型图例 */}
+      <Space wrap style={{ marginBottom: 12 }}>
+        {presentTypes.map((t) => (
+          <Space key={t} size={4}>
+            <span style={{ display: 'inline-block', width: 12, height: 12, borderRadius: '50%', background: TYPE_COLOR[t] || TYPE_COLOR.unknown }} />
+            <Text type="secondary">{TYPE_LABEL[t] || t}</Text>
+          </Space>
+        ))}
+      </Space>
+
+      {/* 容器必须始终挂载，否则 G6 初始化时拿不到 ref（首帧 data 为 null） */}
       <Spin spinning={loading}>
-        {renderGraph()}
+        <div style={{ position: 'relative', width: '100%', height: 520 }}>
+          <div
+            ref={containerRef}
+            style={{ width: '100%', height: '100%', background: '#fafafa', borderRadius: 8 }}
+          />
+          {(!visibleData || visibleData.nodes.length === 0) && !loading && (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                pointerEvents: 'none',
+              }}
+            >
+              <Empty
+                description={
+                  data && data.nodes.length > 0
+                    ? '当前过滤条件下无可见节点，请调低关联强度阈值'
+                    : '暂无图谱数据，请先积累对话记忆或执行实体归一'
+                }
+              />
+            </div>
+          )}
+        </div>
       </Spin>
 
-      {/* 节点详情抽屉 */}
       <Drawer
         title={
           <Space>
             <Tag color={selectedNode?.type === 'entity' ? 'blue' : 'green'}>
-              {selectedNode?.type === 'entity' ? '实体' : '主题'}
+              {TYPE_LABEL[selectedNode?.type === 'topic' ? 'topic' : (selectedNode?.entity_type || 'unknown')]}
             </Tag>
             <span>{selectedNode?.label}</span>
             <Badge count={selectedNode?.weight} style={{ backgroundColor: '#faad14' }} />
@@ -577,10 +425,16 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick, onMemoryClick }) 
         placement="right"
         onClose={() => setDrawerVisible(false)}
         open={drawerVisible}
-        width={500}
+        width={520}
       >
         {selectedNode && (
           <>
+            {selectedNode.aliases && selectedNode.aliases.length > 1 && (
+              <div style={{ marginBottom: 12 }}>
+                <Text type="secondary">别名：</Text>
+                {selectedNode.aliases.map((a) => <Tag key={a}>{a}</Tag>)}
+              </div>
+            )}
             <Title level={5}>相关对话记忆 ({relatedMemories.length})</Title>
             <List
               dataSource={relatedMemories}
@@ -596,21 +450,9 @@ export const KnowledgeGraph: React.FC<Props> = ({ onNodeClick, onMemoryClick }) 
                 >
                   <List.Item.Meta
                     title={
-                      <Space>
-                        <Tag color="blue">
-                          {dayjs(mem.created_at).format('YYYY-MM-DD HH:mm')}
-                        </Tag>
+                      <Space wrap>
+                        <Tag color="blue">{dayjs(mem.created_at).format('YYYY-MM-DD HH:mm')}</Tag>
                         {mem.is_archived && <Tag color="default">已归档</Tag>}
-                        {mem.entities.map((e: string) => (
-                          <Tag key={e} color={e === selectedNode?.label ? 'orange' : 'default'}>
-                            {e}
-                          </Tag>
-                        ))}
-                        {mem.topics.map((t: string) => (
-                          <Tag key={t} color={t === selectedNode?.label ? 'green' : 'default'}>
-                            {t}
-                          </Tag>
-                        ))}
                       </Space>
                     }
                     description={

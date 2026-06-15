@@ -142,10 +142,12 @@ class MarkdownImportResponse(BaseModel):
 # ── 知识图谱 ──────────────────────────────────────────────
 
 class GraphNode(BaseModel):
-    id: str
-    type: str  # "entity" | "topic"
+    id: str                              # 归一后为 canonical_id；未归一时为 surface 字符串
+    type: str                            # "entity" | "topic"（兼容旧前端着色）
     label: str
     weight: int
+    entity_type: str = "unknown"         # person/place/org/product/term/topic/unknown
+    aliases: list[str] = Field(default_factory=list)
 
 
 class GraphEdge(BaseModel):
@@ -157,3 +159,47 @@ class GraphEdge(BaseModel):
 class KnowledgeGraphResponse(BaseModel):
     nodes: list[GraphNode]
     edges: list[GraphEdge]
+
+
+# ── 规范实体（消歧归一）──────────────────────────────────────
+
+class EntityResponse(BaseModel):
+    id: UUID
+    canonical_name: str
+    entity_type: str
+    aliases: list[str] = Field(default_factory=list)
+    mention_count: int
+
+
+class EntityListResponse(BaseModel):
+    total: int
+    items: list[EntityResponse]
+
+
+class NormalizeResponse(BaseModel):
+    """存量灌入结果。"""
+    scanned: int            # 扫描的 surface 总数（去重前）
+    canonical_count: int    # 灌入后用户的 canonical 实体总数
+    suggestions: int        # 本次新产出的合并建议数
+
+
+class MergeSuggestionItem(BaseModel):
+    id: UUID
+    left: EntityResponse
+    right: EntityResponse
+    reason: str             # substring | similarity
+    score: float
+
+
+class MergeSuggestionListResponse(BaseModel):
+    items: list[MergeSuggestionItem]
+
+
+class EntityMergeRequest(BaseModel):
+    keep_id: UUID                                   # 保留的规范实体
+    merge_ids: list[UUID] = Field(..., min_length=1, max_length=20)  # 被并入并删除的实体
+
+
+class EntityMergeResponse(BaseModel):
+    merged: EntityResponse
+    removed_ids: list[UUID] = Field(default_factory=list)

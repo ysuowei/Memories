@@ -155,6 +155,8 @@ export interface GraphNode {
   type: 'entity' | 'topic';
   label: string;
   weight: number;
+  entity_type?: string;   // person/place/org/product/term/topic/unknown
+  aliases?: string[];
 }
 
 export interface GraphEdge {
@@ -166,6 +168,43 @@ export interface GraphEdge {
 export interface KnowledgeGraphResponse {
   nodes: GraphNode[];
   edges: GraphEdge[];
+}
+
+// 规范实体（消歧归一）
+export interface EntityItem {
+  id: string;
+  canonical_name: string;
+  entity_type: string;
+  aliases: string[];
+  mention_count: number;
+}
+
+export interface EntityListResponse {
+  total: number;
+  items: EntityItem[];
+}
+
+export interface NormalizeResponse {
+  scanned: number;
+  canonical_count: number;
+  suggestions: number;
+}
+
+export interface MergeSuggestionItem {
+  id: string;
+  left: EntityItem;
+  right: EntityItem;
+  reason: string;
+  score: number;
+}
+
+export interface MergeSuggestionListResponse {
+  items: MergeSuggestionItem[];
+}
+
+export interface EntityMergeRequest {
+  keep_id: string;
+  merge_ids: string[];
 }
 
 // Markdown 导入

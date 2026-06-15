@@ -6,7 +6,7 @@ import {
 import {
   SearchOutlined, DeleteOutlined, InboxOutlined, FolderOpenOutlined, MergeCellsOutlined,
   SettingOutlined, StarOutlined, StarFilled,
-  ApartmentOutlined, UnorderedListOutlined, ImportOutlined,
+  ApartmentOutlined, UnorderedListOutlined, ImportOutlined, TagsOutlined,
 } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
@@ -16,6 +16,7 @@ import { MemoryDetail } from './MemoryDetail';
 import { CleanupConfig } from './CleanupConfig';
 import { MergeModal } from './MergeModal';
 import { KnowledgeGraph } from './KnowledgeGraph';
+import { EntityManager } from './EntityManager';
 import { ImportMarkdownModal } from './ImportMarkdownModal';
 import { ExportButton } from './components/ExportButton';
 
@@ -313,6 +314,11 @@ export const Memories: React.FC = () => {
             key: 'graph',
             label: <span><ApartmentOutlined /> 知识图谱</span>,
             children: <KnowledgeGraph onNodeClick={handleGraphNodeClick} onMemoryClick={(id) => { setActiveTab('list'); setDetailId(id); }} />,
+          },
+          {
+            key: 'entities',
+            label: <span><TagsOutlined /> 实体管理</span>,
+            children: <EntityManager />,
           },
         ]}
       />

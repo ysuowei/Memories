@@ -13,6 +13,11 @@ import {
   ExportRequest,
   MarkdownImportRequest,
   MarkdownImportResponse,
+  EntityListResponse,
+  NormalizeResponse,
+  MergeSuggestionListResponse,
+  EntityMergeRequest,
+  EntityItem,
 } from '@/types/api';
 
 export const listMemories = async (filters?: MemoryFilters): Promise<MemoryListResponse> => {
@@ -83,11 +88,65 @@ export const updateCleanupConfig = async (config: Partial<CleanupConfig>): Promi
   return response.data;
 };
 
-export const getKnowledgeGraph = async (limit?: number, minImportance?: number): Promise<KnowledgeGraphResponse> => {
-  const params: Record<string, unknown> = {};
+export const getKnowledgeGraph = async (
+  limit?: number,
+  minImportance?: number,
+  normalize = true,
+): Promise<KnowledgeGraphResponse> => {
+  const params: Record<string, unknown> = { normalize };
   if (limit) params.limit = limit;
   if (minImportance !== undefined) params.min_importance = minImportance;
   const response = await apiClient.get<KnowledgeGraphResponse>('/memories/graph', { params });
+  return response.data;
+};
+
+// ── 规范实体（消歧归一） ──────────────────────────────────
+
+export const normalizeEntities = async (limit = 500): Promise<NormalizeResponse> => {
+  const response = await apiClient.post<NormalizeResponse>(
+    '/memories/entities/normalize',
+    null,
+    { params: { limit } },
+  );
+  return response.data;
+};
+
+export const listEntities = async (
+  keyword?: string,
+  limit = 50,
+  offset = 0,
+): Promise<EntityListResponse> => {
+  const params: Record<string, unknown> = { limit, offset };
+  if (keyword) params.keyword = keyword;
+  const response = await apiClient.get<EntityListResponse>('/memories/entities', { params });
+  return response.data;
+};
+
+export const getMergeSuggestions = async (): Promise<MergeSuggestionListResponse> => {
+  const response = await apiClient.get<MergeSuggestionListResponse>('/memories/entities/suggestions');
+  return response.data;
+};
+
+export const rejectMergeSuggestion = async (suggestionId: string): Promise<void> => {
+  await apiClient.post(`/memories/entities/suggestions/${suggestionId}/reject`);
+};
+
+export const mergeEntities = async (req: EntityMergeRequest): Promise<EntityItem> => {
+  const response = await apiClient.post<{ merged: EntityItem; removed_ids: string[] }>(
+    '/memories/entities/merge',
+    req,
+  );
+  return response.data.merged;
+};
+
+export const listMemoriesByEntity = async (
+  entityId: string,
+  limit = 50,
+  offset = 0,
+): Promise<MemoryListResponse> => {
+  const response = await apiClient.get<MemoryListResponse>('/memories/by-entity', {
+    params: { entity_id: entityId, limit, offset },
+  });
   return response.data;
 };
 

@@ -24,12 +24,15 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.modules.auth.dependencies import get_current_user
-from app.modules.memory import service
+from app.modules.memory import entity_service, service
 from app.modules.memory.schemas import (
     BatchOperationRequest,
     BatchOperationResponse,
     CleanupConfigResponse,
     CleanupConfigUpdate,
+    EntityListResponse,
+    EntityMergeRequest,
+    EntityMergeResponse,
     KnowledgeGraphResponse,
     MarkdownImportRequest,
     MarkdownImportResponse,
@@ -39,6 +42,8 @@ from app.modules.memory.schemas import (
     MemoryMergeResponse,
     MemoryResponse,
     MemoryUpdate,
+    MergeSuggestionListResponse,
+    NormalizeResponse,
     SemanticSearchRequest,
     SemanticSearchResponse,
 )
@@ -170,10 +175,91 @@ def get_knowledge_graph(
     current_user: dict = Depends(get_current_user),
     limit: int = Query(200, ge=1, le=500),
     min_importance: float = Query(0.3, ge=0, le=1),
+    normalize: bool = Query(True, description="按 canonical 实体聚合（消歧归一）"),
 ) -> KnowledgeGraphResponse:
     """获取知识图谱数据。"""
     user_id = current_user["user_id"]
-    return service.build_knowledge_graph(user_id, limit=limit, min_importance=min_importance)
+    return service.build_knowledge_graph(
+        user_id, limit=limit, min_importance=min_importance, normalize=normalize
+    )
+
+
+# ── 规范实体（消歧归一） ──────────────────────────────────
+
+
+@router.post("/entities/normalize", response_model=NormalizeResponse)
+def normalize_entities(
+    current_user: dict = Depends(get_current_user),
+    limit: int = Query(500, ge=1, le=2000),
+) -> NormalizeResponse:
+    """存量灌入：扫描记忆 entities 归一到 canonical，并产出合并建议。"""
+    user_id = current_user["user_id"]
+    return entity_service.normalize_existing(user_id, limit=limit)
+
+
+@router.get("/entities/suggestions", response_model=MergeSuggestionListResponse)
+def list_merge_suggestions(
+    current_user: dict = Depends(get_current_user),
+) -> MergeSuggestionListResponse:
+    """列出待确认的实体合并建议。"""
+    user_id = current_user["user_id"]
+    return entity_service.list_merge_suggestions(user_id)
+
+
+@router.post("/entities/suggestions/{suggestion_id}/reject")
+def reject_merge_suggestion(
+    suggestion_id: UUID,
+    current_user: dict = Depends(get_current_user),
+) -> dict:
+    """忽略一条合并建议。"""
+    user_id = current_user["user_id"]
+    ok = entity_service.reject_suggestion(user_id, suggestion_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Suggestion not found")
+    return {"message": "rejected"}
+
+
+@router.post("/entities/merge", response_model=EntityMergeResponse)
+def merge_entities(
+    req: EntityMergeRequest,
+    current_user: dict = Depends(get_current_user),
+) -> EntityMergeResponse:
+    """手动合并规范实体（merge_ids 并入 keep_id）。"""
+    user_id = current_user["user_id"]
+    result = entity_service.merge_entities(user_id, req.keep_id, req.merge_ids)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Entity not found or nothing to merge")
+    return result
+
+
+@router.get("/entities", response_model=EntityListResponse)
+def list_entities(
+    current_user: dict = Depends(get_current_user),
+    keyword: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> EntityListResponse:
+    """规范实体列表（按提及次数降序）。"""
+    user_id = current_user["user_id"]
+    return entity_service.list_entities(user_id, keyword=keyword, limit=limit, offset=offset)
+
+
+@router.get("/by-entity", response_model=MemoryListResponse)
+def memories_by_entity(
+    entity_id: UUID = Query(..., description="canonical 实体 id"),
+    current_user: dict = Depends(get_current_user),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> MemoryListResponse:
+    """精确查询：包含该规范实体任一 surface 的记忆（含已归档）。"""
+    user_id = current_user["user_id"]
+    total, memory_ids = entity_service.find_memory_ids_by_entity(
+        user_id, entity_id, limit=limit, offset=offset
+    )
+    if not memory_ids:
+        return MemoryListResponse(total=total, items=[])
+    items = [service.get_memory(mid, user_id) for mid in memory_ids]
+    return MemoryListResponse(total=total, items=[m for m in items if m is not None])
 
 
 # ── 动态路径端点 ──────────────────────────────────────────
