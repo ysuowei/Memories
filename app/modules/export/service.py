@@ -7,7 +7,7 @@ from typing import Iterator
 from uuid import UUID
 
 from app.modules.export import graph as graph_module
-from app.modules.export import jsonbuilder, markdown, source
+from app.modules.export import jsonbuilder, markdown, source, template
 from app.modules.export.schemas import ExportMeta, ExportRequest
 
 logger = logging.getLogger(__name__)
@@ -42,8 +42,21 @@ def export_memories(
 
     timestamp = now.strftime("%Y%m%d-%H%M%S")
     if req.format == "markdown":
-        stream = markdown.render_markdown(memories, sub_graph, meta)
+        stream = markdown.render_markdown(memories, sub_graph, meta, req.markdown_options)
         return stream, "text/markdown; charset=utf-8", f"memories-{timestamp}.md"
+
+    if req.format == "custom":
+        # 校验已在 ExportRequest 保证 custom_template 非空
+        tpl = req.custom_template
+        ext = _safe_ext(tpl.file_extension)
+        stream = template.render_template(memories, meta, tpl)
+        return stream, "text/plain; charset=utf-8", f"memories-{timestamp}.{ext}"
 
     stream = jsonbuilder.render_json(memories, sub_graph, meta)
     return stream, "application/json; charset=utf-8", f"memories-{timestamp}.json"
+
+
+def _safe_ext(ext: str) -> str:
+    """清洗用户提供的扩展名，只保留字母数字，兜底 txt。"""
+    cleaned = "".join(c for c in (ext or "") if c.isalnum()).lower()
+    return cleaned or "txt"

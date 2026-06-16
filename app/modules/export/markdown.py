@@ -1,16 +1,19 @@
 """Markdown 渲染器：流式产出 Markdown 字符串片段。
 
-输出结构：
-1. 文档头（导出元信息 + 范围说明）
-2. 每条记忆：YAML front matter + Q/A 正文
+默认采用"轻量元信息"风格（更适合人阅读）：
+1. 文档头（导出元信息表，可关）
+2. 每条记忆：标题 + 单行行内元信息（时间·重要性·实体·主题）+ 引用块问答
 3. 知识图谱（可选）：节点表 + Mermaid 图 + 边表
+
+通过 MarkdownOptions 可切回旧版 YAML front matter（便于反向解析回灌）、
+调整标题级别、开关各元信息字段、关闭引用块等。
 """
 from __future__ import annotations
 
 import re
 from typing import Iterator
 
-from app.modules.export.schemas import ExportMeta
+from app.modules.export.schemas import ExportMeta, MarkdownOptions
 from app.modules.memory.schemas import KnowledgeGraphResponse, MemoryResponse
 
 
@@ -18,9 +21,12 @@ def render_markdown(
     memories: list[MemoryResponse],
     graph: KnowledgeGraphResponse | None,
     meta: ExportMeta,
+    options: MarkdownOptions | None = None,
 ) -> Iterator[str]:
-    yield from _render_header(meta)
-    yield from _render_memories(memories)
+    opts = options or MarkdownOptions()
+    if opts.include_doc_header:
+        yield from _render_header(meta)
+    yield from _render_memories(memories, opts)
     if graph is not None:
         yield from _render_graph(graph)
 
@@ -38,7 +44,8 @@ def _render_header(meta: ExportMeta) -> Iterator[str]:
     yield f"| 含图谱 | {'是' if meta.include_graph else '否'} |\n\n"
 
 
-def _render_memories(memories: list[MemoryResponse]) -> Iterator[str]:
+def _render_memories(memories: list[MemoryResponse], opts: MarkdownOptions) -> Iterator[str]:
+    hashes = "#" * opts.heading_level
     yield "---\n\n## 记忆条目\n\n"
     if not memories:
         yield "_（无）_\n\n"
@@ -46,23 +53,58 @@ def _render_memories(memories: list[MemoryResponse]) -> Iterator[str]:
 
     for idx, mem in enumerate(memories, 1):
         title = _truncate(mem.user_query, 60)
-        yield f"### {idx}. {_md_escape_inline(title)}\n\n"
-        yield "```yaml\n"
-        yield f"memory_id: {mem.memory_id}\n"
-        yield f"session_id: {mem.session_id}\n"
-        yield f"turn_id: {mem.turn_id}\n"
-        yield f"created_at: {mem.created_at.isoformat()}\n"
-        yield f"importance_score: {mem.importance_score}\n"
-        yield f"entities: {_yaml_list(mem.entities)}\n"
-        yield f"topics: {_yaml_list(mem.topics)}\n"
-        if mem.summary:
-            yield f"summary: {_yaml_scalar(mem.summary)}\n"
-        yield "```\n\n"
+        yield f"{hashes} {idx}. {_md_escape_inline(title)}\n\n"
+        if opts.use_yaml_frontmatter:
+            yield from _render_yaml_meta(mem)
+        else:
+            yield from _render_inline_meta(mem, opts)
+        yield from _render_qa(mem, opts)
+        yield "\n---\n\n"
+
+
+def _render_yaml_meta(mem: MemoryResponse) -> Iterator[str]:
+    """旧版 YAML front matter（可被 import-markdown 反向解析回灌）。"""
+    yield "```yaml\n"
+    yield f"memory_id: {mem.memory_id}\n"
+    yield f"session_id: {mem.session_id}\n"
+    yield f"turn_id: {mem.turn_id}\n"
+    yield f"created_at: {mem.created_at.isoformat()}\n"
+    yield f"importance_score: {mem.importance_score}\n"
+    yield f"entities: {_yaml_list(mem.entities)}\n"
+    yield f"topics: {_yaml_list(mem.topics)}\n"
+    if mem.summary:
+        yield f"summary: {_yaml_scalar(mem.summary)}\n"
+    yield "```\n\n"
+
+
+def _render_inline_meta(mem: MemoryResponse, opts: MarkdownOptions) -> Iterator[str]:
+    """轻量单行元信息：`🕐 时间 · ⭐ 重要性 · 🏷 实体` 形式。"""
+    parts: list[str] = []
+    if opts.show_created_at:
+        parts.append(f"🕐 {mem.created_at.strftime('%Y-%m-%d %H:%M')}")
+    if opts.show_importance:
+        parts.append(f"⭐ {mem.importance_score:.2f}")
+    if opts.show_entities and mem.entities:
+        parts.append("🏷 " + _md_escape_inline("、".join(mem.entities)))
+    if opts.show_topics and mem.topics:
+        parts.append("📂 " + _md_escape_inline("、".join(mem.topics)))
+    if parts:
+        yield "<sub>" + "  ·  ".join(parts) + "</sub>\n\n"
+    if opts.show_summary and mem.summary:
+        yield f"> **摘要：** {_md_escape_inline(mem.summary)}\n\n"
+
+
+def _render_qa(mem: MemoryResponse, opts: MarkdownOptions) -> Iterator[str]:
+    if opts.quote_qa:
+        yield "**问：**\n\n"
+        yield from _quote_block(mem.user_query)
+        yield "\n**答：**\n\n"
+        yield from _quote_block(mem.ai_response)
+    else:
         yield "**问：**\n\n"
         yield from _safe_block(mem.user_query)
         yield "\n**答：**\n\n"
         yield from _safe_block(mem.ai_response)
-        yield "\n---\n\n"
 
 
 def _render_graph(graph: KnowledgeGraphResponse) -> Iterator[str]:
@@ -153,6 +195,22 @@ def _safe_block(text: str) -> Iterator[str]:
         yield f"{fence}\n{text}\n{fence}\n"
     else:
         yield text.rstrip() + "\n"
+
+
+def _quote_block(text: str) -> Iterator[str]:
+    """把多行文本转成 Markdown 引用块（每行前加 `> `）。
+
+    若文本含 ``` 代码围栏，则退化为 _safe_block 以免破坏代码块语义。
+    """
+    if not text:
+        yield "> _（空）_\n"
+        return
+    if _FENCE_RE.search(text):
+        yield from _safe_block(text)
+        return
+    for line in text.rstrip().split("\n"):
+        stripped = line.rstrip()
+        yield (f"> {stripped}\n" if stripped else ">\n")
 
 
 def _mermaid_label(label: str) -> str:

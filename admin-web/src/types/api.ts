@@ -220,7 +220,7 @@ export interface MarkdownImportResponse {
 }
 
 // 导出（与后端 app/modules/export/schemas.py 对应）
-export type ExportFormat = 'markdown' | 'json';
+export type ExportFormat = 'markdown' | 'json' | 'custom';
 
 export interface ExportFiltersPayload {
   session_id?: string;
@@ -242,11 +242,37 @@ export interface ExportSource {
   query?: ExportQueryPayload;
 }
 
+// Markdown 文本格式的精简/排版选项（与后端 MarkdownOptions 对应）
+export interface MarkdownOptions {
+  include_doc_header?: boolean;
+  use_yaml_frontmatter?: boolean;
+  show_created_at?: boolean;
+  show_importance?: boolean;
+  show_entities?: boolean;
+  show_topics?: boolean;
+  show_summary?: boolean;
+  quote_qa?: boolean;
+  heading_level?: number;
+}
+
+// 自定义文本格式（占位符模板，与后端 CustomTemplate 对应）
+export interface CustomTemplate {
+  item: string;
+  header?: string;
+  footer?: string;
+  separator?: string;
+  list_separator?: string;
+  date_format?: string;
+  file_extension?: string;
+}
+
 export interface ExportRequest {
   source: ExportSource;
   format?: ExportFormat;
   include_graph?: boolean;
   max_records?: number;
+  markdown_options?: MarkdownOptions;
+  custom_template?: CustomTemplate;
 }
 
 // 消息类型（UI 用）

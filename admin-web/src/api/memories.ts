@@ -11,6 +11,7 @@ import {
   CleanupConfig,
   KnowledgeGraphResponse,
   ExportRequest,
+  ExportFormat,
   MarkdownImportRequest,
   MarkdownImportResponse,
   EntityListResponse,
@@ -164,8 +165,10 @@ export const backfillEntities = async (
 export const exportMemories = async (
   req: ExportRequest,
 ): Promise<{ blob: Blob; filename: string }> => {
-  const accept = (req.format ?? 'markdown') === 'markdown'
-    ? 'text/markdown'
+  const fmt = req.format ?? 'markdown';
+  const accept =
+    fmt === 'markdown' ? 'text/markdown'
+    : fmt === 'custom' ? 'text/plain'
     : 'application/json';
 
   const response = await apiClient.post<Blob>('/memories/export', req, {
@@ -188,13 +191,14 @@ function parseFilename(contentDisposition: string): string | null {
   return plain?.[1]?.trim() ?? null;
 }
 
-function defaultFilename(format?: 'markdown' | 'json'): string {
+function defaultFilename(format?: ExportFormat): string {
   const ts = new Date()
     .toISOString()
     .replace(/[-:]/g, '')
     .replace(/\..+/, '')
     .replace('T', '-');
-  return `memories-${ts}.${format === 'json' ? 'json' : 'md'}`;
+  const ext = format === 'json' ? 'json' : format === 'custom' ? 'txt' : 'md';
+  return `memories-${ts}.${ext}`;
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {
